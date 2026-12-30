@@ -23,12 +23,24 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build
+      - run: |
+          test -n "$YNAB_CLIENT_ID" || { echo "Configure TOOLS_YNAB_CLIENT_ID for the unified app."; exit 1; }
+          npm run build
         env:
-          YNAB_CLIENT_ID: ${{ secrets.YNAB_CLIENT_ID }}
+          YNAB_CLIENT_ID: ${{ secrets.TOOLS_YNAB_CLIENT_ID }}
+      - name: Prepare unified Cloudflare Pages project
+        run: node scripts/ensure-pages.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=ynab-csp
+          command: pages deploy dist --project-name=tools-for-ynab
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check unified custom domain
+        run: node scripts/ensure-pages.mjs domain
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

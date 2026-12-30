@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LineChart, PieChart, StackedBars } from "./charts";
 import {
   formatCompact,
   formatMoney,
   formatPct,
+  lastUpdatedLabel,
+  updateDetail,
   milliToUnits,
   monthFull,
   monthLabel,
@@ -16,22 +18,14 @@ import {
   visibleAmount,
   type BucketAdjustments,
 } from "./metrics";
-import { resolveCategory, type ResolvedCategory } from "./mapping";
+import { reportCategories, resolveCategory, type ResolvedCategory } from "./mapping";
 import { inputToMonth, lastLiveMonth, monthToInput, pastYears, RANGE_PRESETS, rangeComplete, spansYears, utcMonthStart } from "./range";
-import {
-  getExcludeCurrentMonth,
-  getExcludeInvestments,
-  getIgnoreHidden,
-  getShowIgnored,
-  setExcludeCurrentMonth,
-  setExcludeInvestments,
-  setIgnoreHidden,
-  setShowIgnored,
-} from "./storage";
+import { preferences } from "./storage";
 import { Tagging } from "./Tagging";
-import { Loader } from "./pages";
+import { privateLabel } from "./sankey/privacy";
 import {
   BUCKET_LABEL,
+  BUCKET_COLORS,
   CHART_BUCKETS,
   DEFAULT_METRIC,
   SHOWN_BUCKETS,
@@ -45,23 +39,19 @@ import {
   type ShownBucket,
 } from "./types";
 
-const COLORS: Record<ShownBucket, string> = {
-  fixed: "#2a4a5f",
-  investments: "#1a6758",
-  savings: "#4c733d",
-  guilt_free: "#c24e1f",
-  unmapped: "#6b3fa0",
-  ignore: "#6a7a72",
-};
-
 export function Dashboard(props: {
+  demo?: boolean;
+  hideAmounts: boolean;
+  onHideAmounts: (hidden: boolean) => void;
+  owner?: string;
+  onStorageError?: () => void;
   plan: CachedPlan;
   markers: Marker[];
   months: CachedMonth[];
   monthIds: string[];
   range: DateRange;
   onRange: (range: DateRange) => void;
-  fetchingMore: boolean;
+  loading?: ReactNode;
   rangeReady: boolean;
   rangeMessage: string | null;
   error: string | null;
@@ -76,7 +66,7 @@ export function Dashboard(props: {
     monthIds,
     range,
     onRange,
-    fetchingMore,
+    loading,
     rangeReady,
     rangeMessage,
     error,
@@ -84,21 +74,30 @@ export function Dashboard(props: {
     overrides,
     onOverrides,
   } = props;
-  const [excludeInvestments, setExclude] = useState(getExcludeInvestments);
-  const [excludeCurrentMonth, setExcludeCurrent] = useState(getExcludeCurrentMonth);
-  const [ignoreHidden, setIgnoreHiddenState] = useState(getIgnoreHidden);
-  const [showIgnored, setShowIgnoredState] = useState(getShowIgnored);
-  const [hideAmounts, setHideAmounts] = useState(false);
+  const updated = !props.demo && rangeReady && new Date(plan.fetchedAt);
+  const prefs = preferences(props.owner);
+  const [excludeInvestments, setExclude] = useState(() => prefs.read("ExcludeInvestments", false));
+  const [excludeCurrentMonth, setExcludeCurrent] = useState(() => prefs.read("ExcludeCurrentMonth", false));
+  const [ignoreHidden, setIgnoreHiddenState] = useState(() => prefs.read("IgnoreHidden", true));
+  const [showIgnored, setShowIgnoredState] = useState(() => prefs.read("ShowIgnored", false));
+  const { hideAmounts, onHideAmounts } = props;
+  const months = useMemo(() => excludeCurrentMonth
+    ? rangeMonths.filter(m => m.month !== utcMonthStart())
+    : rangeMonths, [rangeMonths, excludeCurrentMonth]);
   const categories = useMemo(
     () =>
-      plan.categories.map((c) =>
-        resolveCategory(c, markers, overrides, ignoreHidden),
-      ),
-    [plan.categories, markers, overrides, ignoreHidden],
+      reportCategories(plan.categories, months).filter(c => !ignoreHidden || !c.hidden).map((c) => {
+        const resolved = resolveCategory(c, markers, overrides, ignoreHidden);
+        if (!hideAmounts) return resolved;
+        return {
+          ...resolved,
+          name: privateLabel(c.name, true) || "Category",
+          groupId: c.groupId || c.groupName,
+          groupName: privateLabel(c.groupName, true) || "Group",
+        };
+      }),
+    [plan.categories, months, markers, overrides, ignoreHidden, hideAmounts],
   );
-  const months = excludeCurrentMonth
-    ? rangeMonths.filter((m) => m.month !== utcMonthStart())
-    : rangeMonths;
   const chartCategories = categories.filter((c) => {
     if (c.bucket === "ignore" && !showIgnored) return false;
     if (excludeInvestments && c.bucket === "investments") return false;
@@ -109,8 +108,7 @@ export function Dashboard(props: {
     if (excludeInvestments) delete next.investments;
     return next;
   }, [overrides.adjustments, excludeInvestments]);
-  const money = (n: number) => formatMoney(n, plan.currency);
-  const mixMoney = (n: number) => (hideAmounts ? "****" : money(n));
+  const money = (n: number) => hideAmounts ? "••••" : formatMoney(n, plan.currency);
   const withYear = spansYears(months);
   const labels = months.map((m) => monthLabel(m.month, withYear));
   const series = useMemo(
@@ -132,7 +130,7 @@ export function Dashboard(props: {
       : "";
   const tagAnchor = useRef<{ el: HTMLElement; top: number } | null>(null);
   const [monthId, setMonthId] = useState(
-    () => months[months.length - 1]?.month ?? "",
+    () => prefs.month() ?? months[months.length - 1]?.month ?? "",
   );
 
   function saveOverrides(next: PlanOverrides) {
@@ -152,7 +150,7 @@ export function Dashboard(props: {
     if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
   }, [overrides]);
   useEffect(() => {
-    if (!months.some((m) => m.month === monthId)) {
+    if (months.length && !months.some((m) => m.month === monthId)) {
       setMonthId(months[months.length - 1]?.month ?? "");
     }
   }, [months, monthId]);
@@ -161,28 +159,28 @@ export function Dashboard(props: {
   const chartSeries = mixBuckets.map((id) => ({
     id,
     name: BUCKET_LABEL[id],
-    color: COLORS[id],
+    color: BUCKET_COLORS[id],
     data: series.map((row) => row.buckets[id]),
   }));
 
   function toggleInvestments(checked: boolean) {
     setExclude(checked);
-    setExcludeInvestments(checked);
+    if (!prefs.write("ExcludeInvestments", checked)) props.onStorageError?.();
   }
 
   function toggleCurrentMonth(checked: boolean) {
     setExcludeCurrent(checked);
-    setExcludeCurrentMonth(checked);
+    if (!prefs.write("ExcludeCurrentMonth", checked)) props.onStorageError?.();
   }
 
   function toggleIgnoreHidden(checked: boolean) {
     setIgnoreHiddenState(checked);
-    setIgnoreHidden(checked);
+    if (!prefs.write("IgnoreHidden", checked)) props.onStorageError?.();
   }
 
   function toggleShowIgnored(checked: boolean) {
     setShowIgnoredState(checked);
-    setShowIgnored(checked);
+    if (!prefs.write("ShowIgnored", checked)) props.onStorageError?.();
   }
 
   function setAdjustment(bucket: ChartBucket, raw: string) {
@@ -206,6 +204,22 @@ export function Dashboard(props: {
 
   return (
     <div className="dash">
+      <header className="panel-head mix-head">
+        <div className="mix-title">
+          <h1>Your Conscious Spending</h1>
+          {updated && <time className="freshness" title={updateDetail} dateTime={updated.toISOString()}>{lastUpdatedLabel(updated)}</time>}
+        </div>
+        <button
+          type="button"
+          className="icon-btn"
+          title={hideAmounts ? "Show amounts" : "Hide amounts"}
+          aria-pressed={hideAmounts}
+          aria-label={hideAmounts ? "Show amounts" : "Hide amounts"}
+          onClick={() => onHideAmounts(!hideAmounts)}
+        >
+          <EyeIcon slash={hideAmounts} />
+        </button>
+      </header>
       <div className="toolbar">
         <div className="range-block">
           <div className="chips" role="group" aria-label="Date range">
@@ -257,6 +271,7 @@ export function Dashboard(props: {
                   type="button"
                   className={range.id === id ? "chip on" : "chip"}
                   disabled={!cached && range.id !== id && rateLimited}
+                  aria-pressed={range.id === id}
                   onClick={() => pickRange(id)}
                 >
                   {label}
@@ -326,7 +341,7 @@ export function Dashboard(props: {
               checked={excludeInvestments}
               onChange={(e) => toggleInvestments(e.target.checked)}
             />
-            Hide investments
+            Exclude investments
           </label>
           <label className="check">
             <input
@@ -334,7 +349,7 @@ export function Dashboard(props: {
               checked={showIgnored}
               onChange={(e) => toggleShowIgnored(e.target.checked)}
             />
-            Show ignored
+            Include ignored in totals
           </label>
         </div>
         {(error || rangeMessage || (rangeReady && unmapped > 0)) && (
@@ -350,9 +365,7 @@ export function Dashboard(props: {
         )}
       </div>
 
-      {fetchingMore || (!rangeReady && !error && !rangeMessage) ? (
-        <Loader fill label="Loading months…" />
-      ) : null}
+      {loading}
 
       {rangeReady && months.length === 0 && (
         <p className="lede">No months in this range yet.</p>
@@ -361,24 +374,12 @@ export function Dashboard(props: {
       {rangeReady && (
         <>
       <section>
-        <header className="panel-head mix-head">
-          <h1>Your Conscious Spending</h1>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-pressed={hideAmounts}
-            aria-label={hideAmounts ? "Show amounts" : "Hide amounts"}
-            onClick={() => setHideAmounts((v) => !v)}
-          >
-            <EyeIcon slash={hideAmounts} />
-          </button>
-        </header>
-        {mixDates && <p className="mix-dates">{mixDates}</p>}
+        {mixDates && <h2 className="mix-dates">{mixDates}</h2>}
         <p className="lede">
           {ytd.unmapped !== 0
-            ? "Untagged categories sit in \"Needs a bucket\" until you map them."
+            ? "For each unmapped category we count the higher of assigned or spent each month, with a minimum of zero."
             : ""}{" "}
-          You can set up whether to use Money Assigned or Money Spent below.
+          CSP can include assigned money and adjustments. Sankey Year over Year uses spending activity.
         </p>
         {months.length > 0 && (
           <div className="mix-layout">
@@ -397,7 +398,7 @@ export function Dashboard(props: {
                   <i className={`swatch swatch-${bucket}`} aria-hidden />
                   <div>
                     <strong>{BUCKET_LABEL[bucket]}</strong>
-                    <div className="mix-amt">{mixMoney(ytd[bucket])}</div>
+                    <div className="mix-amt">{money(ytd[bucket])}</div>
                     <div className="mix-meta">
                       {formatPct(ytd[bucket], total)} ·{" "}
                       {mixMetric(bucket, chartCategories)}
@@ -407,15 +408,16 @@ export function Dashboard(props: {
               ))}
             </div>
             <PieChart
+              key={String(hideAmounts)}
               slices={mixBuckets.map((id) => ({
                 id,
                 name: BUCKET_LABEL[id],
-                color: COLORS[id],
+                color: BUCKET_COLORS[id],
                 value: ytd[id],
               }))}
-              formatValue={mixMoney}
+              formatValue={money}
               formatShare={formatPct}
-              center={mixMoney(total)}
+              center={money(total)}
               centerLabel="in this range"
             />
           </div>
@@ -424,46 +426,48 @@ export function Dashboard(props: {
 
       <section className="adjustments">
         <h2>Monthly adjustments (optional)</h2>
-        <p className="lede">
-          Alter each bucket with monthly amount (e.g. to reflect your pre-tax
-          401k that you don't enter into YNAB). You can also use negative
-          values.
-        </p>
-        <div className="adj-grid">
-          {CHART_BUCKETS.map((bucket) => {
-            const milli = overrides.adjustments[bucket];
-            const symbol = plan.currency.display_symbol
-              ? plan.currency.currency_symbol
-              : plan.currency.iso_code;
-            return (
-              <label key={bucket} className="adj-field">
-                <span className={`swatch swatch-${bucket}`} aria-hidden />
-                <span className="adj-label">{BUCKET_LABEL[bucket]}</span>
-                <span className="adj-input">
-                  <span className="adj-sym" aria-hidden>
-                    {symbol}
+        {hideAmounts ? <p className="lede">Show amounts to view or edit monthly adjustments.</p> : <>
+          <p className="lede">
+            Add or subtract a monthly amount for items outside YNAB, such as a payroll pension contribution.
+          </p>
+          <div className="adj-grid">
+            {CHART_BUCKETS.map((bucket) => {
+              const milli = overrides.adjustments[bucket];
+              const symbol = plan.currency.display_symbol && plan.currency.currency_symbol && (
+                <span className="adj-sym" aria-hidden>{plan.currency.currency_symbol}</span>
+              );
+              return (
+                <label key={bucket} className="adj-field">
+                  <span className={`swatch swatch-${bucket}`} aria-hidden />
+                  <span className="adj-label">{BUCKET_LABEL[bucket]}</span>
+                  <span className="adj-input">
+                    {plan.currency.symbol_first && symbol}
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="0"
+                      value={milli ? milliToUnits(milli) : ""}
+                      onChange={(e) => setAdjustment(bucket, e.target.value)}
+                      aria-label={`${BUCKET_LABEL[bucket]} monthly adjustment`}
+                    />
+                    {!plan.currency.symbol_first && symbol}
                   </span>
-                  <input
-                    type="number"
-                    step="any"
-                    placeholder="0"
-                    value={milli ? milliToUnits(milli) : ""}
-                    onChange={(e) => setAdjustment(bucket, e.target.value)}
-                    aria-label={`${BUCKET_LABEL[bucket]} monthly adjustment`}
-                  />
-                </span>
-              </label>
-            );
-          })}
-        </div>
+                </label>
+              );
+            })}
+          </div>
+        </>}
       </section>
 
       <section>
         <h2>Mix of the month</h2>
+        {series.some(row => bucketsTotal(row.buckets, mixBuckets) <= 0) &&
+          <p className="lede">Shares are unavailable for months with a zero or negative total. See amounts below.</p>}
         <StackedBars
+          key={String(hideAmounts)}
           labels={labels}
           series={chartSeries}
-          formatValue={(n) => money(n)}
+          formatValue={money}
           normalized
           height={220}
         />
@@ -472,11 +476,34 @@ export function Dashboard(props: {
       <section>
         <h2>Spending over time</h2>
         <LineChart
+          key={String(hideAmounts)}
           labels={labels}
           series={chartSeries}
-          formatValue={(n) => money(n)}
-          formatTick={(n) => formatCompact(n, plan.currency)}
+          formatValue={money}
+          formatTick={(n) => hideAmounts ? "" : formatCompact(n, plan.currency)}
         />
+        {series.length > 0 && <details className="monthly-values">
+          <summary>View monthly values as a table</summary>
+          <div role="region" aria-label="Monthly spending by bucket" tabIndex={0}>
+            <table>
+              <caption className="sr-only">Monthly spending and share of each month’s total</caption>
+              <thead><tr>
+                <th scope="col">Month</th>
+                {mixBuckets.map(id => <th key={id} scope="col">{BUCKET_LABEL[id]}</th>)}
+              </tr></thead>
+              <tbody>{series.map(row => {
+                const total = bucketsTotal(row.buckets, mixBuckets);
+                return <tr key={row.month}>
+                  <th scope="row">{monthFull(row.month)}</th>
+                  {mixBuckets.map(id => <td key={id}>
+                    {!hideAmounts && <>{money(row.buckets[id])}<br /></>}
+                    {formatPct(row.buckets[id], total)}
+                  </td>)}
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
+        </details>}
       </section>
 
       {month && (
@@ -488,11 +515,15 @@ export function Dashboard(props: {
           adjustments={adjustments}
           money={money}
           monthId={month.month}
-          onMonth={setMonthId}
+          onMonth={id => {
+            setMonthId(id);
+            if (!prefs.setMonth(id)) props.onStorageError?.();
+          }}
         />
       )}
 
       <Tagging
+        demo={props.demo}
         categories={categories}
         overrides={overrides}
         onChange={saveOverrides}

@@ -1,51 +1,59 @@
-import { expect, test } from "vitest";
-import { captureOauthHash, tokenIsFresh } from "./oauth";
-import { getOauthState, getToken, setOauthState } from "./storage";
+import { toolIds } from "./tools";
+import { expect, test, vi } from "vitest";
+import { captureCallback, readToken } from "./oauth";
 
-test("empty or irrelevant hash is ignored", () => {
-  expect(captureOauthHash()).toBeNull();
-  window.location.hash = "#foo=bar";
-  expect(captureOauthHash()).toBeNull();
+const key = "tools-for-ynab.state";
+const fragment = "#access_token=test&token_type=bearer&expires_in=7200&state=xyz";
+test("unrelated fragment is ignored", () => {
+  location.hash = "#test";
+  expect(captureCallback()).toBeNull();
+  expect(location.hash).toBe("#test");
+});
+test.each(["", "wrong", "expired"])("rejects invalid OAuth state %s", value => {
+  if (value) sessionStorage.setItem(key, JSON.stringify({
+    value: value === "expired" ? "xyz" : value, created: Date.now() - (value === "expired" ? 700000 : 0),
+  }));
+  location.hash = fragment;
+  expect(captureCallback()).toMatch(/expired/);
+  expect(location.hash).toBe("");
+  expect(readToken()).toBeNull();
+});
+test.each([...toolIds, "https://example.test/", "constructor"])("callback consumes state and restricts destination %s", tool => {
+  const replace = vi.spyOn(history, "replaceState");
+  sessionStorage.setItem(key, JSON.stringify({ value: "xyz", created: Date.now(), tool }));
+  location.hash = fragment;
+  expect(captureCallback()).toBeNull();
+  expect(readToken()?.accessToken).toBe("test");
+  expect(replace).toHaveBeenLastCalledWith(null, "", toolIds.some(id => id === tool) ? "/app/" + tool : "/app/csp");
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(location.hash).toBe("");
+  replace.mockRestore();
 });
 
-test("error hash clears state and strips the fragment", () => {
-  setOauthState("abc");
-  window.location.hash = "#error=access_denied&error_description=Nope";
-  expect(captureOauthHash()).toEqual({ ok: false, error: "Nope" });
-  expect(getOauthState()).toBeNull();
-  expect(window.location.hash).toBe("");
-});
-
-test("state mismatch rejects the token", () => {
-  setOauthState("expected");
-  window.location.hash = "#access_token=tok&state=other";
-  expect(captureOauthHash()).toEqual({
-    ok: false,
-    error: "OAuth state mismatch. Try connecting again.",
-  });
-  expect(getToken()).toBeNull();
-});
-
-test("success stores the token; missing expires_in defaults to 7200s", () => {
-  setOauthState("abc");
-  window.location.hash = "#access_token=tok&state=abc";
-  const before = Date.now();
-  expect(captureOauthHash()).toEqual({ ok: true });
-  const token = getToken();
-  expect(token?.accessToken).toBe("tok");
-  expect(token?.expiresAt).toBeGreaterThanOrEqual(before + 7200_000);
-  expect(token?.expiresAt).toBeLessThan(before + 7200_000 + 50);
-  expect(getOauthState()).toBeNull();
-});
-
-test("tokenIsFresh applies the 30s skew", () => {
-  expect(tokenIsFresh({ accessToken: "t", expiresAt: Date.now() + 60_000 })).toBe(
-    true,
-  );
-  expect(tokenIsFresh({ accessToken: "t", expiresAt: Date.now() + 10_000 })).toBe(
-    false,
-  );
-  expect(tokenIsFresh({ accessToken: "t", expiresAt: Date.now() - 1 })).toBe(
-    false,
-  );
+test("a restored tab cannot reuse its token or pending OAuth request after disconnect", async () => {
+  const { clearSession } = await import("./oauth");
+  vi.useFakeTimers();
+  try {
+    const pending = JSON.stringify({ value: "xyz", created: Date.now(), tool: "csp" });
+    sessionStorage.setItem(key, pending);
+    location.hash = fragment;
+    expect(captureCallback()).toBeNull();
+    const old = sessionStorage.getItem("tools-for-ynab.token")!;
+    vi.advanceTimersByTime(1000);
+    expect(clearSession()).toBe(true);
+    sessionStorage.setItem("tools-for-ynab.token", old);
+    expect(readToken()).toBeNull();
+    sessionStorage.setItem(key, pending);
+    location.hash = fragment;
+    expect(captureCallback()).toMatch(/expired/);
+    vi.advanceTimersByTime(1000);
+    sessionStorage.setItem(key, JSON.stringify({ value: "xyz", created: Date.now(), tool: "csp" }));
+    location.hash = fragment;
+    expect(captureCallback()).toBeNull();
+    expect(readToken()?.accessToken).toBe("test");
+    expect(localStorage.getItem("tools-for-ynab.disconnect")).not.toBeNull();
+    vi.advanceTimersByTime(7200000);
+    expect(readToken()).toBeNull();
+    expect(localStorage.getItem("tools-for-ynab.disconnect")).toBeNull();
+  } finally { vi.useRealTimers(); }
 });

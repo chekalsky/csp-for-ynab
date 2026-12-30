@@ -1,52 +1,35 @@
-# Conscious Spending Plan for YNAB
+# Tools for YNAB from Chekalsky
 
-See a [YNAB](https://www.ynab.com/) plan as [Ramit Sethi’s](https://www.iwillteachyoutoberich.com/conscious-spending-basics/) four Conscious Spending buckets: **Fixed Costs**, **Investments**, **Savings**, and **Guilt-free spending**.
+All tools share one read-only YNAB connection and a selected plan.
 
-Your financial data never leaves your browser.
+| Tool | Guide | Fictional demo | Dashboard |
+| --- | --- | --- | --- |
+| [Conscious Spending Plan](https://www.iwillteachyoutoberich.com/conscious-spending-basics/) | `/csp` | `/demo/csp` | `/app/csp` |
+| Sankey Year over Year | `/sankey-yoy` | `/demo/sankey-yoy` | `/app/sankey-yoy` |
 
-[![Works with YNAB](https://api.ynab.com/papi/works_with_ynab.svg)](https://api.ynab.com/)
+CSP maps categories into four buckets and compares assigned or spent amounts. Sankey Year over Year compares net category spending across calendar years and exports PNG and CSV files. The demos use the same fictional household. They work without OAuth, API calls or saved preferences.
 
-## Try Live With No Setup
-
-[csp-for-ynab.chekalsky.com](https://csp-for-ynab.chekalsky.com/) · [Privacy](https://csp-for-ynab.chekalsky.com/privacy)
-
-Connect with YNAB (read-only), map categories to the four buckets, and enjy the charts. Nothing is written back to YNAB.
+Open `/` to explore the tools or `/app` to resume the last tool used on this account. The OAuth callback uses the exact root URL, validates single-use state, removes credentials from the address and opens the requested tool.
 
 ## Run locally
 
-```bash
-npm install
-cp public/config.example.json public/config.json
-# paste your public YNAB Client ID
-npm run dev
-```
+Use Node 22 and npm. Run `npm ci`, then `npm test` and `npm run build`. Start `npm run preview -- --host localhost --port 5173 --strictPort` and open [localhost:5173](http://localhost:5173/). Use `npm run dev` for component development. The production build generates and checks every registered tool’s static guide, metadata and Markdown, plus `/index.md`, `/privacy.md`, `/llms.txt`, the sitemap and a standalone 404 page. Rebuild before checking those files in preview. Signed-out dashboard links open the corresponding tool guide.
 
-Open http://localhost:5173/
+For real sign-in, register `http://localhost:5173/` on your own [YNAB OAuth application](https://api.ynab.com/#oauth-applications). Set the public client ID as `VITE_YNAB_CLIENT_ID` in an ignored `.env.local` file or use `ynabClientId` in `public/config.json`. The environment override takes precedence. Never include a client secret. Only use one local YNAB project on this origin at a time.
 
-## Create a YNAB OAuth app
+## Storage and privacy
 
-OAuth is how YNAB shares access without you handing over a password. Every app needs its own OAuth credentials.
+Session storage holds only the OAuth request and access token. The token expires within two hours. The dashboards load the selected plan through the same request queue and share an IndexedDB cache keyed by verified account, plan and month. Cached records include activity, assigned amounts and missing historical labels. Raw category notes are discarded after checking for CSP markers. Cache lifetimes are 15 minutes for this month, one hour for last month and 48 hours for earlier months. The account and plan list can be reused for 15 minutes. Extending an existing report with missing months triggers another revision check. A changed revision invalidates saved amounts even when totals match. Last updated refers to plan details. Reports do not poll YNAB.
 
-1. Log in to YNAB, open [Developer Settings](https://app.ynab.com/settings/developer), and [New Application](https://app.ynab.com/oauth/applications/new).
-2. Set **Redirect URI(s)** (trailing slash required). Register every origin you will use:
-   - `http://localhost:5173/`
-   - `https://csp-for-ynab.chekalsky.com/`
-3. Enable **Default plan selection** so the authorize screen picks the plan this app opens.
-4. Copy the **Client ID** only. This app uses the [Implicit Grant](https://api.ynab.com/#oauth-implicit-grant) (`response_type=token`, `scope=read-only`). Tokens last about two hours. There is no refresh token and no Client Secret.
+Refresh requests new details for the active view. A rate limit pauses downloads for all tools. Retry reuses valid months completed during that refresh for the same plan revision. A changed revision starts over. A denied or missing plan (403 or final 404) invalidates downloaded data and requires verification before reuse. IndexedDB also caches plan metadata, the selected plan, the last tool and per-plan Sankey views (including amount visibility) for up to 48 hours. Expired records are removed on the next cache check. A new authorization verifies the user and plans before restoring their data. CSP settings, including manual adjustments, mappings and amount visibility, stay in local storage until cleared. Disconnect clears downloads and settings across tools and tabs on this origin. A local sign-out timestamp blocks older sessions until they expire. It is removed at the next session check after two hours. See `/privacy` for details.
 
-New apps start in [Restricted Mode](https://api.ynab.com/#oauth-restricted-mode): you can connect unlimited times; other people share a pool of 25 authentications until YNAB reviews the app.
+## Release configuration
 
-## Deploy
+The unified origin is `https://tools-for-ynab.chekalsky.com`. The deployment workflow prepares a dedicated Cloudflare Pages project `tools-for-ynab` and attaches only this domain. If the deployment token cannot manage DNS, verify the proxied CNAME in Cloudflare using the Pages hostname printed in the workflow. Preserve the existing standalone CSP and Sankey sites. Verify the unified root callback with the Sankey OAuth client and confirm review scope with YNAB before migrating users.
 
-Push to `main` runs GitHub Actions: build, then Wrangler uploads `dist/` to Cloudflare Pages.
+The main branch deployment workflow uses `TOOLS_YNAB_CLIENT_ID`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Test sign-in and verify each dashboard against known data before changing redirects. The legacy CSP and Sankey sites have separate browser storage.
 
-Secrets (repo → Settings → Secrets and variables → Actions):
-
-- `YNAB_CLIENT_ID` — public YNAB Client ID, baked into `/config.json` at build time
-- `CLOUDFLARE_API_TOKEN` — [Create token](https://dash.cloudflare.com/profile/api-tokens) with **Account / Cloudflare Pages / Edit**
-- `CLOUDFLARE_ACCOUNT_ID` — from the Cloudflare dashboard URL or `wrangler whoami`
-
-Local deploy: `npm run deploy` (uses `public/config.json` on disk).
+After the custom domain is live, verify site ownership in Google Search Console and Bing Webmaster Tools. Submit `https://tools-for-ynab.chekalsky.com/sitemap.xml` to each service. Check the public URLs, redirects, crawler access and a missing URL on the deployed site. Keep dashboard and demo URLs out of the sitemap.
 
 ## How mapping works
 
@@ -60,7 +43,11 @@ Local deploy: `npm run deploy` (uses `public/config.json` on disk).
 | Investments | `[CSP-Investments]`, Investments, 📈 |
 | Savings | `[CSP-Savings]`, Savings, 💰 |
 
-Hidden and internal categories default to Ignore. Unmatched categories show as **Needs a bucket**. Any changes are saved in your browser only. This app does not write tags back to YNAB.
+Reports include historical categories and exclude internal and credit card payment rows. **Ignore hidden** excludes hidden categories even if mapped. **Exclude investments** also excludes investment adjustments. **Needs a bucket** and explicitly included ignored categories count the greater of assigned, net spent or zero each month. Changing a bucket metric clears its category overrides. Refunds reduce net spending. CSP uses signed bars when a bucket is negative.
+
+Sankey Year over Year tracks groups by ID and ranks them independently each year when Sort by size is on. Net refunds have signed labels with zero ribbon width. Percentage shares require positive annual totals. CSV marks partial years and reports spending growth separately from the change in amounts or percentage points for adjacent displayed years and the chosen comparison pair.
+
+Any changes are saved in your browser only. This app does not write tags back to YNAB.
 
 Change `config.json` for your own mappings.
 

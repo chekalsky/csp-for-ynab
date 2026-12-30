@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { execSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -59,9 +60,38 @@ function versionPublicAssets(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [react(), reactRefreshShim(), versionPublicAssets()],
+// Match the clean routes and missing-page response of Cloudflare Pages in preview.
+function previewPages(): Plugin {
+  return {
+    name: "preview-pages",
+    configurePreviewServer({ config, middlewares }) {
+      const dist = resolve(config.root, config.build.outDir);
+      const redirects = new Map(readFileSync(resolve(dist, "_redirects"), "utf8")
+        .trim().split(/\n/).map(line => {
+          const [path, to, status] = line.split(/\s+/);
+          return [path, { to, status: Number(status) }];
+        }));
+      middlewares.use((req, res, next) => {
+        const redirect = redirects.get(req.url.split("?")[0]);
+        if (!redirect) return next();
+        res.writeHead(redirect.status, { Location: redirect.to });
+        res.end();
+      });
+      return () => middlewares.use((req, res, next) => {
+        // Vite already resolved existing clean URLs to .html by this point.
+        const path = req.url.split("?")[0];
+        if (path.endsWith(".html") && existsSync(resolve(dist, "." + path))) return next();
+        res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(readFileSync(resolve(dist, "404.html")));
+      });
+    },
+  };
+}
+
+export default defineConfig(({ isPreview }) => ({
+  appType: isPreview ? "mpa" : "spa",
+  plugins: [react(), reactRefreshShim(), versionPublicAssets(), previewPages()],
   test: {
     setupFiles: ["./src/test-setup.ts"],
   },
-});
+}));

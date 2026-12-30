@@ -1,3 +1,4 @@
+import { formatPct } from "./format";
 import { useMemo, useState } from "react";
 
 export type Series = {
@@ -40,16 +41,17 @@ function mixPctMarks(
   barW: number,
 ): PctMark[] {
   const marks: PctMark[] = [];
-  let acc = 0;
+  let positive = 0, negative = 0;
   for (const p of parts) {
-    const share = total === 0 ? 0 : p.raw / total;
+    const share = total <= 0 ? 0 : p.raw / total;
+    const acc = share < 0 ? negative : positive;
     const y1 = yOf(acc + share);
     const y2 = yOf(acc);
-    acc += share;
-    const h = y2 - y1;
+    if (share < 0) negative += share; else positive += share;
+    const h = Math.abs(y2 - y1);
     const pct = Math.round(share * 100);
-    if (pct <= 0 || h < 14 || barW < 16) continue;
-    marks.push({ id: p.id, pct, x: midX, y: y1 + h / 2 });
+    if (pct === 0 || h < 14 || barW < 16) continue;
+    marks.push({ id: p.id, pct, x: midX, y: (y1 + y2) / 2 });
   }
   return marks;
 }
@@ -91,34 +93,38 @@ export function StackedBars(props: {
         id: s.id,
         name: s.name,
         color: s.color,
-        raw: Math.max(0, s.data[i] ?? 0),
+        raw: s.data[i] ?? 0,
       }));
       const total = parts.reduce((sum, p) => sum + p.raw, 0);
       return { parts, total };
     });
   }, [labels, series]);
 
-  const maxRaw = Math.max(0, ...stacks.map((s) => s.total), reference?.value ?? 0);
-  const max = normalized ? 1 : niceMax(units(maxRaw));
-
   if (labels.length === 0) return null;
-
-  const y = (value: number) => {
-    const v = normalized ? value : units(value);
-    return pad.t + innerH - (v / max) * innerH;
-  };
+  const scale = (raw: number, total: number) =>
+    normalized ? (total > 0 ? raw / total : 0) : units(raw);
+  const limits = stacks.map(({ parts, total }) => {
+    const min = parts.reduce((sum, p) => sum + Math.min(0, scale(p.raw, total)), 0);
+    return { min, max: scale(total, total) - min };
+  });
+  const min = Math.min(0, ...limits.map(l => l.min));
+  const max = normalized ? Math.max(1, ...limits.map(l => l.max))
+    : niceMax(Math.max(units(reference?.value ?? 0), ...limits.map(l => l.max)));
+  const y = (v: number) => pad.t + innerH * (max - v) / (max - min);
+  const ticks = min < 0 ? [min, 0, max] : [0, max / 2, max];
 
   return (
     <div className="chart-wrap">
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
+        aria-label="Monthly bucket shares. Values are in the monthly table below."
         className="chart"
         onMouseLeave={() => setTip(null)}
       >
-        {[0, 0.5, 1].map((t) => {
-          const yy = pad.t + innerH * (1 - t);
-          const label = normalized ? `${Math.round(t * 100)}%` : formatAxis(max * t);
+        {ticks.map((t) => {
+          const yy = y(t);
+          const label = normalized ? `${Math.round(t * 100)}%` : formatAxis(t);
           return (
             <g key={t}>
               <line
@@ -139,13 +145,13 @@ export function StackedBars(props: {
             <line
               x1={pad.l}
               x2={width - pad.r}
-              y1={y(reference.value)}
-              y2={y(reference.value)}
+              y1={y(units(reference.value))}
+              y2={y(units(reference.value))}
               className="chart-ref"
             />
             <text
               x={width - pad.r}
-              y={y(reference.value) - 4}
+              y={y(units(reference.value)) - 4}
               className="chart-ref-label"
               textAnchor="end"
             >
@@ -156,16 +162,16 @@ export function StackedBars(props: {
         {stacks.map((stack, i) => {
           const colX = pad.l + gap * i;
           const x = colX + (gap - barW) / 2;
-          let acc = 0;
-          const total = stack.total || 1;
+          let positive = 0, negative = 0;
+          const total = stack.total;
           const lines = stack.parts
             .filter((q) => q.raw !== 0)
             .map((q) => {
-              const pct = Math.round((q.raw / total) * 100);
+              const pct = formatPct(q.raw, total);
               return {
                 color: q.color,
                 text: normalized
-                  ? `${q.name} · ${formatValue(q.raw)} · ${pct}%`
+                  ? `${q.name} · ${formatValue(q.raw)} · ${pct}`
                   : `${q.name} · ${formatValue(q.raw)}`,
               };
             });
@@ -176,16 +182,17 @@ export function StackedBars(props: {
           return (
             <g key={labels[i]}>
               {stack.parts.map((p) => {
-                const value = normalized ? p.raw / total : p.raw;
+                const value = scale(p.raw, total);
+                const acc = value < 0 ? negative : positive;
                 const y1 = y(acc + value);
                 const y2 = y(acc);
-                acc += value;
-                const h = Math.max(0, y2 - y1);
+                if (value < 0) negative += value; else positive += value;
+                const h = Math.abs(y2 - y1);
                 return (
                   <rect
                     key={p.id}
                     x={x}
-                    y={y1}
+                    y={Math.min(y1, y2)}
                     width={barW}
                     height={h}
                     fill={p.color}
@@ -283,7 +290,25 @@ export function PieChart(props: {
 }) {
   const { slices, formatValue, formatShare, center, centerLabel } = props;
   const [tip, setTip] = useState<Tooltip | null>(null);
-  const total = slices.reduce((s, x) => s + Math.max(0, x.value), 0);
+  const total = slices.reduce((s, x) => s + x.value, 0);
+  // A donut cannot represent a negative share. Use a zero-centered scale
+  // with the same signed values and net denominator as the bucket list.
+  if (slices.some(s => s.value < 0)) {
+    const largest = Math.max(...slices.map(s => Math.abs(s.value)));
+    return <div className="signed-mix">
+      <strong>Net total · {formatValue(total)}</strong>
+      {slices.filter(s => s.value !== 0).map(s => {
+        const width = Math.abs(s.value) / largest * 50;
+        return <div key={s.id}>
+          <div className="signed-label"><span>{s.name}</span><span>{formatShare(s.value, total)}</span></div>
+          <div className="signed-track" aria-hidden="true">
+            <span style={{ background: s.color, width: width + "%", left: (s.value < 0 ? 50 - width : 50) + "%" }} />
+          </div>
+        </div>;
+      })}
+      <small>Negative amounts appear to the left of zero.</small>
+    </div>;
+  }
   const drawn = slices.filter((s) => s.value > 0);
   const cx = 100;
   const cy = 100;
@@ -441,11 +466,12 @@ export function LineChart(props: {
   const n = Math.max(1, labels.length - 1);
   const gap = innerW / Math.max(1, labels.length);
   const tickEvery = Math.max(1, Math.ceil(56 / gap));
-  const max = niceMax(
-    Math.max(0, ...series.flatMap((s) => s.data.map((v) => v / 1000))),
-  );
+  if (!labels.length) return null;
+  const values = series.flatMap(s => s.data.map(v => v / 1000));
+  const max = niceMax(Math.max(0, ...values));
+  const min = values.some(v => v < 0) ? -niceMax(-Math.min(...values)) : 0;
   const x = (i: number) => pad.l + (labels.length <= 1 ? innerW / 2 : (innerW * i) / n);
-  const y = (milli: number) => pad.t + innerH - (milli / 1000 / max) * innerH;
+  const y = (milli: number) => pad.t + innerH * (max - milli / 1000) / (max - min);
   const showTick = (i: number) =>
     tickEvery === 1 ||
     i === 0 ||
@@ -457,13 +483,15 @@ export function LineChart(props: {
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="chart"
+        role="img"
+        aria-label="Spending by month. Values are in the monthly table below."
         onMouseLeave={() => {
           setTip(null);
           setHover(null);
         }}
       >
-        {[0, 0.5, 1].map((t) => {
-          const yy = pad.t + innerH * (1 - t);
+        {(min < 0 ? [min, 0, max] : [0, max / 2, max]).map((t) => {
+          const yy = y(t * 1000);
           return (
             <g key={t}>
               <line
@@ -474,14 +502,14 @@ export function LineChart(props: {
                 className="chart-grid"
               />
               <text x={pad.l - 8} y={yy + 3} className="chart-axis" textAnchor="end">
-                {formatTick(max * t)}
+                {formatTick(t)}
               </text>
             </g>
           );
         })}
         {series.map((s) => {
-          const pts = s.data.map((v, i) => `${x(i)},${y(Math.max(0, v))}`).join(" ");
-          const area = `${x(0)},${pad.t + innerH} ${pts} ${x(s.data.length - 1)},${pad.t + innerH}`;
+          const pts = s.data.map((v, i) => `${x(i)},${y(v)}`).join(" ");
+          const area = `${x(0)},${y(0)} ${pts} ${x(s.data.length - 1)},${y(0)}`;
           return (
             <g key={s.id}>
               <polygon points={area} fill={s.color} opacity={0.12} />
@@ -539,7 +567,7 @@ export function LineChart(props: {
               <circle
                 key={s.id}
                 cx={x(hover)}
-                cy={y(Math.max(0, s.data[hover] ?? 0))}
+                cy={y(s.data[hover] ?? 0)}
                 r={3.5}
                 fill={s.color}
                 stroke="var(--sheet)"

@@ -37,6 +37,7 @@ export type CurrencyFormat = {
 export type PlanSummary = {
   id: string;
   name: string;
+  last_modified_on?: string;
   first_month?: string;
   last_month?: string;
   currency_format: CurrencyFormat | null;
@@ -48,6 +49,7 @@ export type CachedCategory = {
   groupId: string;
   groupName: string;
   note: string;
+  marker?: Marker["bucket"] | null;
   hidden: boolean;
   internal: boolean;
   deleted: boolean;
@@ -59,6 +61,7 @@ export type CachedMonth = {
   month: string;
   deleted: boolean;
   amounts: MonthAmounts;
+  historical?: CachedCategory[];
 };
 
 export type CachedPlan = {
@@ -132,6 +135,15 @@ export const BUCKET_LABEL: Record<BucketId, string> = {
   guilt_free: "Guilt-free spending",
   ignore: "Ignore",
   unmapped: "Needs a bucket",
+};
+
+export const BUCKET_COLORS: Record<ShownBucket, string> = {
+  fixed: "#2a4a5f",
+  investments: "#1a6758",
+  savings: "#4c733d",
+  guilt_free: "#c24e1f",
+  unmapped: "#6b3fa0",
+  ignore: "#6a7a72",
 };
 
 export const PLACEHOLDER_CLIENT_ID = "YOUR_PUBLIC_CLIENT_ID";

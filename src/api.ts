@@ -1,5 +1,7 @@
 import { FALLBACK_CURRENCY } from "./format";
-import { utcMonthStart } from "./range";
+import { ApiError } from "./requests";
+import { firstMarkerHit } from "./mapping";
+import type { Marker } from "./types";
 import type {
   CachedCategory,
   CachedMonth,
@@ -9,17 +11,9 @@ import type {
   PlanSummary,
 } from "./types";
 
-const API = "https://api.ynab.com/v1";
+export type RequestData = (path: string) => Promise<unknown>;
 
 export type ApiKind = "plans" | "budgets";
-
-export class ApiError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -30,22 +24,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
-}
-
-async function apiGet(token: string, path: string): Promise<unknown> {
-  const res = await fetch(`${API}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) {
-    const rec = asRecord(body);
-    const err = rec ? asRecord(rec.error) : null;
-    const detail =
-      (err && typeof err.detail === "string" && err.detail) ||
-      `YNAB API ${res.status} on ${path}`;
-    throw new ApiError(res.status, detail);
-  }
-  return body;
 }
 
 function parseCurrency(raw: unknown): CurrencyFormat | null {
@@ -70,6 +48,7 @@ function parsePlanSummary(raw: unknown): PlanSummary | null {
   return {
     id: rec.id,
     name: rec.name,
+    last_modified_on: typeof rec.last_modified_on === "string" ? rec.last_modified_on : undefined,
     first_month: typeof rec.first_month === "string" ? rec.first_month : undefined,
     last_month: typeof rec.last_month === "string" ? rec.last_month : undefined,
     currency_format: parseCurrency(rec.currency_format),
@@ -77,13 +56,13 @@ function parsePlanSummary(raw: unknown): PlanSummary | null {
 }
 
 export async function listPlans(
-  token: string,
+  request: RequestData,
 ): Promise<{ kind: ApiKind; plans: PlanSummary[]; defaultPlan: PlanSummary | null }> {
   const parseList = (
     key: "plans" | "budgets",
     body: unknown,
   ): { plans: PlanSummary[]; defaultPlan: PlanSummary | null } => {
-    const data = asRecord(asRecord(body)?.data);
+    const data = asRecord(body);
     const plans = asArray(data?.[key])
       .map(parsePlanSummary)
       .filter((p): p is PlanSummary => p !== null);
@@ -96,7 +75,7 @@ export async function listPlans(
   };
 
   try {
-    const body = await apiGet(token, "/plans");
+    const body = await request("/plans");
     const listed = parseList("plans", body);
     if (listed.plans.length > 0) return { kind: "plans", ...listed };
   } catch (err) {
@@ -104,7 +83,7 @@ export async function listPlans(
       throw err;
     }
   }
-  const body = await apiGet(token, "/budgets");
+  const body = await request("/budgets");
   return { kind: "budgets", ...parseList("budgets", body) };
 }
 
@@ -124,6 +103,7 @@ export function pickInitialPlanId(
 function parseCategory(
   raw: unknown,
   fallbackGroup: { id: string; name: string },
+  markers: Marker[],
 ): CachedCategory | null {
   const rec = asRecord(raw);
   if (!rec || typeof rec.id !== "string" || typeof rec.name !== "string") return null;
@@ -139,39 +119,39 @@ function parseCategory(
     name: rec.name,
     groupId,
     groupName,
-    note: typeof rec.note === "string" ? rec.note : "",
+    note: "",
+    marker: firstMarkerHit([rec.name, typeof rec.note === "string" ? rec.note : ""], markers),
     hidden: rec.hidden === true,
     internal: rec.internal === true,
     deleted: false,
   };
 }
 
-function parseMonthAmounts(raw: unknown): MonthAmounts {
-  const amounts: MonthAmounts = {};
-  for (const item of asArray(raw)) {
-    const rec = asRecord(item);
-    if (!rec || typeof rec.id !== "string") continue;
-    if (rec.deleted === true) continue;
-    amounts[rec.id] = {
-      budgeted: typeof rec.budgeted === "number" ? rec.budgeted : 0,
-      activity: typeof rec.activity === "number" ? rec.activity : 0,
-    };
+export async function fetchMonth(
+  request: RequestData, kind: ApiKind, plan: CachedPlan, id: string, markers: Marker[] = [],
+): Promise<CachedMonth> {
+  const data = await request(`/${kind}/${encodeURIComponent(plan.planId)}/months/${id}`);
+  const month = asRecord(asRecord(data)?.month);
+  if (month?.month !== id || month.deleted || !Array.isArray(month.categories))
+    throw new Error("Missing monthly details. Retry to finish loading.");
+  const amounts: MonthAmounts = Object.create(null);
+  const known = new Set(plan.categories.map(c => c.id));
+  const historical: CachedCategory[] = [];
+  for (const raw of month.categories) {
+    const row = asRecord(raw);
+    if (row?.deleted || row?.internal) continue;
+    if (!row || typeof row.id !== "string" || !Number.isSafeInteger(row.budgeted) || !Number.isSafeInteger(row.activity))
+      throw new Error("Invalid monthly category amounts. Please retry.");
+    amounts[row.id] = { budgeted: Number(row.budgeted), activity: Number(row.activity) };
+    if (!known.has(row.id)) {
+      const old = parseCategory(row, { id: "", name: "Other categories" }, markers);
+      if (old) historical.push(old);
+    }
   }
-  return amounts;
+  return { month: id, deleted: false, amounts, historical };
 }
 
-function parseMonth(raw: unknown): CachedMonth | null {
-  const rec = asRecord(raw);
-  if (!rec || typeof rec.month !== "string") return null;
-  if (rec.deleted === true) return null;
-  return {
-    month: rec.month.slice(0, 10),
-    deleted: false,
-    amounts: parseMonthAmounts(rec.categories),
-  };
-}
-
-function categoriesFromGroups(raw: unknown): CachedCategory[] {
+function categoriesFromGroups(raw: unknown, markers: Marker[]): CachedCategory[] {
   const out: CachedCategory[] = [];
   for (const groupRaw of asArray(raw)) {
     const group = asRecord(groupRaw);
@@ -182,102 +162,33 @@ function categoriesFromGroups(raw: unknown): CachedCategory[] {
     };
     const groupHidden = group.hidden === true;
     for (const catRaw of asArray(group.categories)) {
-      const cat = parseCategory(catRaw, fallback);
-      if (cat) out.push(groupHidden ? { ...cat, hidden: true } : cat);
+      const cat = parseCategory(catRaw, fallback, markers);
+      if (cat) out.push({ ...cat, hidden: groupHidden || cat.hidden, internal: group.internal === true || cat.internal });
     }
   }
   return out;
 }
-
-async function mapPool<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  async function worker() {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]);
-    }
-  }
-  const n = Math.max(1, Math.min(limit, items.length));
-  await Promise.all(Array.from({ length: n }, () => worker()));
-  return out;
-}
-
-export type MonthFetch = {
-  months: CachedMonth[];
-  rateLimited: boolean;
-};
-
-export async function fetchMonthDetails(
-  token: string,
-  kind: ApiKind,
-  planId: string,
-  months: string[],
-): Promise<MonthFetch> {
-  const prefix = kind === "plans" ? "/plans" : "/budgets";
-  let rateLimited = false;
-  const rows = await mapPool(months, 2, async (month) => {
-    if (rateLimited) return null;
-    try {
-      const body = await apiGet(token, `${prefix}/${planId}/months/${month}`);
-      const data = asRecord(asRecord(body)?.data);
-      return parseMonth(data?.month);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 429) rateLimited = true;
-      return null;
-    }
-  });
-  return {
-    months: rows.filter((m): m is CachedMonth => m !== null),
-    rateLimited,
-  };
-}
-
-export async function ensureMonths(
-  token: string,
-  kind: ApiKind,
-  planId: string,
-  monthIds: string[],
-  existing: CachedMonth[],
-): Promise<MonthFetch> {
-  const have = new Set(
-    existing.filter((m) => Object.keys(m.amounts).length > 0).map((m) => m.month),
-  );
-  const missing = monthIds.filter((id) => !have.has(id));
-  if (missing.length === 0) return { months: existing, rateLimited: false };
-  const fetched = await fetchMonthDetails(token, kind, planId, missing);
-  const byId = new Map(existing.map((m) => [m.month, m]));
-  for (const row of fetched.months) byId.set(row.month, row);
-  return {
-    months: [...byId.values()].sort((a, b) => a.month.localeCompare(b.month)),
-    rateLimited: fetched.rateLimited,
-  };
-}
-
-const EAGER_MONTHS = 12;
 
 export async function loadPlan(
-  token: string,
+  request: RequestData,
   kind: ApiKind,
   summary: PlanSummary,
-): Promise<{ plan: CachedPlan; rateLimited: boolean }> {
-  const prefix = kind === "plans" ? "/plans" : "/budgets";
+  markers: Marker[],
+): Promise<CachedPlan> {
+  const prefix = "/" + kind + "/" + encodeURIComponent(summary.id);
   const [catBody, monthsBody, settingsBody] = await Promise.all([
-    apiGet(token, `${prefix}/${summary.id}/categories`),
-    apiGet(token, `${prefix}/${summary.id}/months`),
+    request(`${prefix}/categories`),
+    request(`${prefix}/months`),
     summary.currency_format
       ? Promise.resolve(null)
-      : apiGet(token, `${prefix}/${summary.id}/settings`).catch(() => null),
+      : request(`${prefix}/settings`).catch(e => { if (e instanceof ApiError && e.status === 404) return null; throw e; }),
   ]);
 
-  const catData = asRecord(asRecord(catBody)?.data);
-  const categories = categoriesFromGroups(catData?.category_groups);
+  const catData = asRecord(catBody);
+  const categories = categoriesFromGroups(catData?.category_groups, markers);
 
-  const monthData = asRecord(asRecord(monthsBody)?.data);
+  const monthData = asRecord(monthsBody);
+  if (!Array.isArray(catData?.category_groups) || !Array.isArray(monthData?.months)) throw new Error("Invalid plan details.");
   const monthIds = asArray(monthData?.months)
     .map((row) => asRecord(row))
     .filter((row): row is Record<string, unknown> => row !== null && row.deleted !== true)
@@ -285,27 +196,14 @@ export async function loadPlan(
     .filter(Boolean)
     .sort();
 
-  const current = utcMonthStart();
-  const throughNow = monthIds.filter((id) => id <= current);
-  const eager = (throughNow.length > 0 ? throughNow : monthIds).slice(-EAGER_MONTHS);
-  const fetched = await fetchMonthDetails(token, kind, summary.id, eager);
-
-  const settings = asRecord(asRecord(asRecord(settingsBody)?.data)?.settings);
+  const settings = asRecord(asRecord(settingsBody)?.settings);
   const currency =
     summary.currency_format ??
     parseCurrency(settings?.currency_format) ??
     FALLBACK_CURRENCY;
 
   return {
-    plan: {
-      planId: summary.id,
-      planName: summary.name,
-      currency,
-      fetchedAt: Date.now(),
-      categories,
-      months: fetched.months,
-      monthIds,
-    },
-    rateLimited: fetched.rateLimited,
+    planId: summary.id, planName: summary.name, currency, fetchedAt: Date.now(),
+    categories, months: [], monthIds: [...new Set(monthIds.filter(id => /^\d{4}-\d{2}-01$/.test(id)))],
   };
 }

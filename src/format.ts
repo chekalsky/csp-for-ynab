@@ -46,17 +46,29 @@ export function formatMoney(
   currency: CurrencyFormat,
   digits?: number,
 ): string {
+  return withSymbol(formatNumber(milliToUnits(milliunits), currency, digits), currency);
+}
+
+export function formatCompactMoney(milliunits: number, currency: CurrencyFormat): string {
   const amount = milliToUnits(milliunits);
-  const num = formatNumber(amount, currency, digits);
+  const abs = Math.abs(amount);
+  if (abs < 1000) return formatMoney(milliunits, currency);
+  const [scale, suffix] = abs >= 1e9 ? [1e9, "B"] : abs >= 1e6 ? [1e6, "M"] : [1e3, "K"];
+  const rounded = Math.sign(amount) * Math.round(abs * 10 / scale) / 10;
+  const number = formatNumber(rounded, currency, Number.isInteger(rounded) ? 0 : 1);
+  return withSymbol(number + suffix, currency);
+}
+
+function withSymbol(num: string, currency: CurrencyFormat): string {
   const negative = num.startsWith("-");
   const absNum = negative ? num.slice(1) : num;
   const symbol = currency.display_symbol ? currency.currency_symbol : "";
-  const withSymbol = symbol
+  const formatted = symbol
     ? currency.symbol_first
       ? `${symbol}${absNum}`
       : `${absNum} ${symbol}`
     : absNum;
-  return negative ? `-${withSymbol}` : withSymbol;
+  return negative ? `-${formatted}` : formatted;
 }
 
 export function formatCompact(amount: number, currency: CurrencyFormat): string {
@@ -71,8 +83,16 @@ export function formatCompact(amount: number, currency: CurrencyFormat): string 
 }
 
 export function formatPct(part: number, of: number): string {
-  if (of === 0) return "—";
+  if (of <= 0) return "—";
   return `${Math.round((part / of) * 100)}%`;
+}
+
+export const updateDetail = "When we last loaded plan details from YNAB. Monthly figures may come from the shared cache. Use Refresh to reload this view.";
+
+export function lastUpdatedLabel(updated: Date): string {
+  const time = updated.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const date = updated.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `Last updated at ${time} on ${date}`;
 }
 
 export function monthLabel(month: string, withYear: boolean): string {

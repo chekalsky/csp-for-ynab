@@ -1,60 +1,19 @@
-import type {
-  CachedPlan,
-  DateRange,
-  DateRangeId,
-  PlanOverrides,
-  TokenRecord,
-} from "./types";
+import type { DateRange, DateRangeId, PlanOverrides } from "./types";
 import { RANGE_PRESETS } from "./range";
 
-const PREFIX = "csp-for-ynab.";
-const TOKEN = `${PREFIX}token`;
-const PLAN = `${PREFIX}planId`;
-const OVERRIDES_PREFIX = `${PREFIX}overrides.`;
-const CACHE_PREFIX = `${PREFIX}cache.`;
-const OAUTH_STATE = `${PREFIX}oauthState`;
-const EXCLUDE_INVEST = `${PREFIX}excludeInvestments`;
-const EXCLUDE_CURRENT = `${PREFIX}excludeCurrentMonth`;
-const IGNORE_HIDDEN = `${PREFIX}ignoreHidden`;
-const SHOW_IGNORED = `${PREFIX}showIgnored`;
-const RANGE = `${PREFIX}range`;
+const PREFIX = "tools-for-ynab.csp.";
+const OVERRIDES_PREFIX = PREFIX + "overrides.";
+const RANGE = PREFIX + "range.";
+const RANGE_IDS = new Set<DateRangeId>(RANGE_PRESETS.map(p => p.id));
 
-const RANGE_IDS = new Set<DateRangeId>(RANGE_PRESETS.map((p) => p.id));
-
-function readJson<T>(store: Storage, key: string): T | null {
-  try {
-    const raw = store.getItem(key);
-    if (!raw) return null;
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
+function readJson<T>(key: string): T | null {
+  try { return JSON.parse(localStorage.getItem(key) || "null"); }
+  catch { return null; }
 }
 
-function asToken(rec: TokenRecord | null): TokenRecord | null {
-  if (!rec?.accessToken || typeof rec.expiresAt !== "number") return null;
-  return rec;
-}
-
-export function getToken(): TokenRecord | null {
-  return asToken(readJson<TokenRecord>(sessionStorage, TOKEN));
-}
-
-export function setToken(rec: TokenRecord): void {
-  sessionStorage.setItem(TOKEN, JSON.stringify(rec));
-}
-
-export function clearToken(): void {
-  sessionStorage.removeItem(TOKEN);
-  sessionStorage.removeItem(OAUTH_STATE);
-}
-
-export function getSelectedPlanId(): string | null {
-  return localStorage.getItem(PLAN);
-}
-
-export function setSelectedPlanId(id: string): void {
-  localStorage.setItem(PLAN, id);
+function save(key: string, value: unknown): boolean {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+  catch { return false; }
 }
 
 export function emptyOverrides(): PlanOverrides {
@@ -79,53 +38,11 @@ function asOverrides(rec: PlanOverrides | null): PlanOverrides {
 }
 
 export function getPlanOverrides(planId: string): PlanOverrides {
-  return asOverrides(readJson<PlanOverrides>(localStorage, OVERRIDES_PREFIX + planId));
+  return asOverrides(readJson<PlanOverrides>(OVERRIDES_PREFIX + planId));
 }
 
-export function setPlanOverrides(planId: string, overrides: PlanOverrides): void {
-  localStorage.setItem(OVERRIDES_PREFIX + planId, JSON.stringify(overrides));
-}
-
-function getFlag(key: string, fallback: boolean): boolean {
-  const v = localStorage.getItem(key);
-  if (v === null) return fallback;
-  return v === "1";
-}
-
-function setFlag(key: string, value: boolean): void {
-  localStorage.setItem(key, value ? "1" : "0");
-}
-
-export function getExcludeInvestments(): boolean {
-  return getFlag(EXCLUDE_INVEST, false);
-}
-
-export function setExcludeInvestments(value: boolean): void {
-  setFlag(EXCLUDE_INVEST, value);
-}
-
-export function getExcludeCurrentMonth(): boolean {
-  return getFlag(EXCLUDE_CURRENT, false);
-}
-
-export function setExcludeCurrentMonth(value: boolean): void {
-  setFlag(EXCLUDE_CURRENT, value);
-}
-
-export function getIgnoreHidden(): boolean {
-  return getFlag(IGNORE_HIDDEN, true);
-}
-
-export function setIgnoreHidden(value: boolean): void {
-  setFlag(IGNORE_HIDDEN, value);
-}
-
-export function getShowIgnored(): boolean {
-  return getFlag(SHOW_IGNORED, false);
-}
-
-export function setShowIgnored(value: boolean): void {
-  setFlag(SHOW_IGNORED, value);
+export function setPlanOverrides(planId: string, overrides: PlanOverrides) {
+  return save(OVERRIDES_PREFIX + planId, overrides);
 }
 
 function asDateRange(rec: DateRange | null): DateRange {
@@ -149,58 +66,21 @@ function asDateRange(rec: DateRange | null): DateRange {
   };
 }
 
-export function getDateRange(): DateRange {
-  return asDateRange(readJson<DateRange>(localStorage, RANGE));
+export function getDateRange(owner: string): DateRange {
+  return asDateRange(readJson<DateRange>(RANGE + owner));
 }
 
-export function setDateRange(range: DateRange): void {
-  localStorage.setItem(RANGE, JSON.stringify(asDateRange(range)));
+export function setDateRange(owner: string, range: DateRange) {
+  return save(RANGE + owner, asDateRange(range));
 }
 
-export function getCache(planId: string): CachedPlan | null {
-  const rec = readJson<CachedPlan>(localStorage, CACHE_PREFIX + planId);
-  if (!rec?.planId || !Array.isArray(rec.months) || !Array.isArray(rec.categories)) {
-    return null;
-  }
-  if (!Array.isArray(rec.monthIds)) rec.monthIds = rec.months.map((m) => m.month);
-  return rec;
-}
 
-/** Shown plan must belong to the selected id; otherwise that id's cache, or nothing. */
-export function planForId(planId: string, current: CachedPlan | null): CachedPlan | null {
-  if (current?.planId === planId) return current;
-  return getCache(planId);
-}
-
-export function withPlanCurrency(
-  plan: CachedPlan,
-  fromPlan: CachedPlan["currency"] | null | undefined,
-): CachedPlan {
-  return fromPlan ? { ...plan, currency: fromPlan } : plan;
-}
-
-export function setCache(plan: CachedPlan): void {
-  localStorage.setItem(CACHE_PREFIX + plan.planId, JSON.stringify(plan));
-}
-
-export function getOauthState(): string | null {
-  return sessionStorage.getItem(OAUTH_STATE);
-}
-
-export function setOauthState(state: string): void {
-  sessionStorage.setItem(OAUTH_STATE, state);
-}
-
-export function clearOauthState(): void {
-  sessionStorage.removeItem(OAUTH_STATE);
-}
-
-export function wipeAll(): void {
-  const keys: string[] = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (key?.startsWith(PREFIX)) keys.push(key);
-  }
-  for (const key of keys) localStorage.removeItem(key);
-  clearToken();
+export function preferences(owner?: string) {
+  const key = (name: string) => PREFIX + owner + "." + name;
+  return {
+    read: (name: string, fallback = false) => owner ? readJson<boolean>(key(name)) ?? fallback : fallback,
+    month: () => owner ? readJson<string>(key("month")) : null,
+    setMonth: (month: string) => !owner || save(key("month"), month),
+    write: (name: string, value: boolean) => !owner || save(key(name), value),
+  };
 }

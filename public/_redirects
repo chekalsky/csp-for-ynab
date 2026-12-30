@@ -1,1 +1,9 @@
-/*    /index.html   200
+/example /demo/csp 302
+/csp/ /csp 301
+/sankey-yoy/ /sankey-yoy 301
+/privacy/ /privacy 301
+/app/ /app 301
+/demo/csp/ /demo/csp 301
+/demo/sankey-yoy/ /demo/sankey-yoy 301
+/app/csp/ /app/csp 301
+/app/sankey-yoy/ /app/sankey-yoy 301

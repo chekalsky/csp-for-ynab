@@ -1,66 +1,109 @@
-import { clearOauthState, getOauthState, setOauthState, setToken } from "./storage";
-import type { TokenRecord } from "./types";
+import { isTool } from "./tools";
+import { clearAppStorage, disconnectBrowser, signedOutSince, tabStorage } from "./browser-storage";
 
-const AUTHORIZE = "https://app.ynab.com/oauth/authorize";
+const PREFIX = "tools-for-ynab.";
+const TOKEN = PREFIX + "token";
+const STATE = PREFIX + "state";
+export type Tool = "csp" | "sankey-yoy";
+export type Token = {
+  accessToken: string;
+  expiresAt: number;
+  issuedAt?: number;
+};
+export const clearSession = disconnectBrowser;
+export const expireSession = () => clearAppStorage();
 
-function randomState(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export function buildAuthorizeUrl(clientId: string, redirectUri: string): string {
-  const state = randomState();
-  setOauthState(state);
-  const url = new URL(AUTHORIZE);
-  url.searchParams.set("client_id", clientId);
-  url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("response_type", "token");
-  url.searchParams.set("scope", "read-only");
-  url.searchParams.set("state", state);
-  return url.toString();
-}
-
-export function tokenIsFresh(token: TokenRecord, skewMs = 30_000): boolean {
-  return Date.now() + skewMs < token.expiresAt;
-}
-
-export type HashCapture =
-  | { ok: true }
-  | { ok: false; error: string }
-  | null;
-
-export function captureOauthHash(): HashCapture {
-  const hash = window.location.hash.replace(/^#/, "");
-  if (!hash) return null;
-  const params = new URLSearchParams(hash);
-  const error = params.get("error");
-  const token = params.get("access_token");
-  if (!error && !token) return null;
-
-  const cleanUrl = window.location.pathname + window.location.search;
-  window.history.replaceState(null, "", cleanUrl);
-
-  if (error) {
-    clearOauthState();
-    return {
-      ok: false,
-      error: params.get("error_description") || error,
-    };
+export function readToken(): Token | null {
+  try {
+    const token = JSON.parse(tabStorage()?.getItem(TOKEN) || "null");
+    const disconnected = signedOutSince(token?.issuedAt);
+    if (
+      typeof token?.accessToken === "string" &&
+      token.accessToken &&
+      !disconnected &&
+      Number.isFinite(token.expiresAt) &&
+      token.expiresAt > Date.now() + 30000 &&
+      token.expiresAt <= Date.now() + 7200000
+    )
+      return token;
+  } catch {
+    /* Invalid or blocked storage requires reconnection. */
   }
-
-  const expected = getOauthState();
-  const state = params.get("state");
-  clearOauthState();
-  if (expected && state && expected !== state) {
-    return { ok: false, error: "OAuth state mismatch. Try connecting again." };
+  expireSession();
+  return null;
+}
+export function authorize(clientId: string, tool: Tool) {
+  const storage = tabStorage();
+  if (!storage)
+    throw new Error("Browser session storage is required to connect securely.");
+  const state = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  storage.setItem(
+    STATE,
+    JSON.stringify({
+      value: state, tool,
+      created: Date.now(),
+    }),
+  );
+  const url = new URL("https://app.ynab.com/oauth/authorize");
+  url.search = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: location.origin + "/",
+    response_type: "token",
+    scope: "read-only",
+    state,
+  }).toString();
+  location.assign(url);
+}
+export function captureCallback(): string | null {
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (!params.has("access_token") && !params.has("error")) return null;
+  history.replaceState(null, "", location.pathname);
+  const storage = tabStorage();
+  let expected;
+  try {
+    expected = JSON.parse(storage?.getItem(STATE) || "null");
+    storage?.removeItem(STATE);
+  } catch {
+    return "Browser session storage is unavailable. Enable it for this site and connect again.";
   }
-
-  const expiresIn = Number(params.get("expires_in") ?? "7200");
-  const ttl = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 7200;
-  setToken({
-    accessToken: token as string,
-    expiresAt: Date.now() + ttl * 1000,
-  });
-  return { ok: true };
+  const age = Date.now() - expected?.created;
+  if (
+    !expected?.value ||
+    expected.value !== params.get("state") ||
+    !Number.isFinite(age) ||
+    age < 0 ||
+    signedOutSince(expected.created) ||
+    age > 600000
+  )
+    return "This connection request expired or could not be verified. Connect again.";
+  if (params.has("error"))
+    return "YNAB access was not granted. You can connect again when ready.";
+  const accessToken = params.get("access_token"),
+    seconds = Number(params.get("expires_in"));
+  if (
+    !accessToken ||
+    params.get("token_type")?.toLowerCase() !== "bearer" ||
+    !Number.isFinite(seconds) ||
+    seconds <= 0 ||
+    seconds > 7200
+  )
+    return "YNAB returned an invalid session. Connect again.";
+  try {
+    if (!storage) throw new Error("Unavailable storage");
+    storage.setItem(
+      TOKEN,
+      JSON.stringify({
+        accessToken,
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + seconds * 1000,
+      }),
+    );
+  } catch {
+    return "This browser could not save the connection. Enable session storage for this site and connect again.";
+  }
+  // Keep the registered callback at / and never put credentials in the dashboard URL.
+  history.replaceState(null, "", "/app/" + (isTool(expected.tool) ? expected.tool : "csp"));
+  return null;
 }

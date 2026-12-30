@@ -4,6 +4,7 @@ import {
   SHOWN_BUCKETS,
   type BucketId,
   type CachedCategory,
+  type CachedMonth,
   type ChartBucket,
   type Marker,
   type Metric,
@@ -12,6 +13,24 @@ import {
 } from "./types";
 
 const INTERNAL_GROUPS = new Set(["Internal Master Category", "Credit Card Payments"]);
+
+export function bookkeeping(name: string, group: string) {
+  return INTERNAL_GROUPS.has(group) || name === "Inflow: Ready to Assign";
+}
+
+// Use current names and flags where possible. Older, non-deleted categories
+// still need a mapping when they occur only in monthly history.
+export function reportCategories(categories: CachedCategory[], months: CachedMonth[]) {
+  const known = new Map(categories.map(c => [c.id, c]));
+  const groups = new Map(categories.filter(c => c.groupId).map(c => [c.groupId, c.groupName]));
+  for (const month of months) {
+    for (const old of month.historical ?? []) {
+      if (known.has(old.id) || bookkeeping(old.name, old.groupName)) continue;
+      known.set(old.id, { ...old, groupName: groups.get(old.groupId) ?? old.groupName });
+    }
+  }
+  return [...known.values()].filter(c => !c.deleted && !c.internal && !bookkeeping(c.name, c.groupName));
+}
 
 function haystack(value: string): string {
   return value.toLocaleLowerCase();
@@ -22,7 +41,7 @@ function matchesPattern(text: string, pattern: string): boolean {
   return haystack(text).includes(haystack(pattern));
 }
 
-function firstMarkerHit(texts: string[], markers: Marker[]): Marker["bucket"] | null {
+export function firstMarkerHit(texts: string[], markers: Marker[]): Marker["bucket"] | null {
   for (const marker of markers) {
     for (const pattern of marker.patterns) {
       if (texts.some((t) => matchesPattern(t, pattern))) return marker.bucket;
@@ -39,10 +58,9 @@ function markerBucket(
   if (cat.deleted) return "ignore";
   if (cat.internal) return "ignore";
   if (ignoreHidden && cat.hidden) return "ignore";
-  if (INTERNAL_GROUPS.has(cat.groupName)) return "ignore";
-  if (cat.name === "Inflow: Ready to Assign") return "ignore";
+  if (bookkeeping(cat.name, cat.groupName)) return "ignore";
 
-  const fromCategory = firstMarkerHit([cat.name, cat.note], markers);
+  const fromCategory = cat.marker ?? firstMarkerHit([cat.name, cat.note], markers);
   if (fromCategory) return fromCategory;
   const fromGroup = firstMarkerHit([cat.groupName], markers);
   if (fromGroup) return fromGroup;
@@ -64,10 +82,10 @@ export function resolveCategory(
   ignoreHidden = true,
 ): ResolvedCategory {
   const inferred = markerBucket(cat, markers, ignoreHidden);
-  const locked = cat.internal || (ignoreHidden && cat.hidden);
-  const groupOverride = locked ? undefined : overrides.groups[cat.groupId];
+  const locked = cat.deleted || cat.internal || bookkeeping(cat.name, cat.groupName) || (ignoreHidden && cat.hidden);
+  const groupOverride = locked ? undefined : overrides.groups[cat.groupId || cat.groupName];
   const inherited = groupOverride ?? inferred;
-  const catOverride = overrides.buckets[cat.id];
+  const catOverride = locked ? undefined : overrides.buckets[cat.id];
   const bucket = catOverride ?? inherited;
   const source = catOverride
     ? "override"

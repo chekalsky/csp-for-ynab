@@ -1,7 +1,7 @@
 import { PLACEHOLDER_CLIENT_ID, type AppConfig, type Marker } from "./types";
 
 function originRedirect(): string {
-  return `${window.location.origin}/`;
+  return typeof window === "undefined" ? "/" : `${window.location.origin}/`;
 }
 
 const FALLBACK: AppConfig = {
@@ -66,12 +66,14 @@ export function parseConfig(raw: unknown): AppConfig {
   };
 }
 
-export async function loadConfig(): Promise<AppConfig> {
-  const res = await fetch("/config.json", { cache: "no-store" });
+export async function loadConfig(signal?: AbortSignal): Promise<AppConfig> {
+  const res = await fetch("/config.json", { cache: "no-store", signal });
   if (!res.ok) {
     throw new Error(`Could not load /config.json (${res.status})`);
   }
-  return parseConfig(await res.json());
+  const config = parseConfig(await res.json());
+  const localId = import.meta.env.VITE_YNAB_CLIENT_ID?.trim();
+  return localId ? { ...config, ynabClientId: localId } : config;
 }
 
 export function isPlaceholderClientId(id: string): boolean {

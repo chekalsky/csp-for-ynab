@@ -24,7 +24,7 @@ body {
   margin: 0;
   min-height: 100%;
   overflow-x: clip;
-  background: var(--paper);
+  background: white;
   color: var(--ink);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   line-height: 1.45;
@@ -107,14 +107,6 @@ code {
 .fine.center {
   text-align: center;
   padding: 1rem;
-}
-
-.byline {
-  margin: 1.75rem 0 0;
-}
-
-.heart {
-  color: var(--guilt);
 }
 
 .legal {
@@ -228,147 +220,10 @@ code {
   gap: 0.35rem;
 }
 
-.connect,
-.doc {
+.connect {
   max-width: 40rem;
   margin: 0 auto;
   padding: 8vh 1.25rem 4rem;
-}
-
-.loader-page {
-  min-height: 100dvh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1.5rem;
-  max-width: none;
-}
-
-.loader {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1.35rem;
-  text-align: center;
-}
-
-.loader-fill {
-  min-height: min(28rem, calc(100dvh - 11rem));
-}
-
-.loader-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.55rem;
-  height: 4.5rem;
-}
-
-.loader-bars i {
-  display: block;
-  width: 0.72rem;
-  height: 100%;
-  transform-origin: center bottom;
-  animation: loader-fill 1.2s ease-in-out infinite;
-}
-
-.loader-bars i:nth-child(1) {
-  animation-delay: 0s;
-}
-.loader-bars i:nth-child(2) {
-  animation-delay: 0.12s;
-}
-.loader-bars i:nth-child(3) {
-  animation-delay: 0.24s;
-}
-.loader-bars i:nth-child(4) {
-  animation-delay: 0.36s;
-}
-
-.loader p {
-  margin: 0;
-  font-family: ui-serif, "Iowan Old Style", Palatino, Georgia, serif;
-  font-size: 1.2rem;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-}
-
-@keyframes loader-fill {
-  0%,
-  100% {
-    transform: scaleY(0.28);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-
-.doc {
-  padding-top: 6vh;
-}
-
-.doc h2 {
-  margin-top: 1.75rem;
-}
-
-.pitch {
-  list-style: none;
-  margin: 1.25rem 0 1.5rem;
-  padding: 0;
-  border-top: 1px solid var(--line);
-}
-
-.pitch li {
-  display: grid;
-  grid-template-columns: 0.55rem 1fr;
-  gap: 0.85rem;
-  align-items: start;
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.pitch i {
-  display: block;
-  width: 0.55rem;
-  min-height: 2.4rem;
-  margin-top: 0.15rem;
-}
-
-.pitch strong {
-  display: block;
-  font-family: ui-serif, "Iowan Old Style", Palatino, Georgia, serif;
-}
-
-.pitch span {
-  display: block;
-  color: var(--muted);
-  font-size: 0.92rem;
-}
-
-.cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  margin: 0;
-  background: var(--ink);
-  color: var(--sheet);
-  text-decoration: none;
-  padding: 0.7rem 1.1rem;
-  font-weight: 600;
-}
-
-.cta-block {
-  margin: 0.5rem 0 0;
-}
-
-.cta-block .fine {
-  margin: 0.4rem 0 0;
-  font-size: 0.8rem;
-}
-
-.cta:hover {
-  color: var(--sheet);
-  background: var(--fixed);
 }
 
 .dash section {
@@ -517,10 +372,6 @@ code {
   padding: 0.2rem 0;
 }
 
-.adj-input input:focus {
-  outline: none;
-}
-
 .adj-input:focus-within {
   border-color: var(--ink);
 }
@@ -665,8 +516,7 @@ code {
 .chip,
 .seg button,
 .text-btn,
-select,
-.cta {
+select {
   font: inherit;
 }
 
@@ -733,12 +583,21 @@ select {
 
 .banner {
   display: block;
-  background: var(--warn-bg);
-  border: 1px solid #d9b48c;
+  background: var(--wash);
+  border: 1px solid var(--line);
   padding: 0.85rem 1.1rem;
   margin: 0.75rem 0 1rem;
   text-decoration: none;
   color: var(--ink);
+}
+
+.notices a.banner {
+  border-radius: 8px;
+}
+
+.notices a.banner:hover {
+  color: var(--ink);
+  text-decoration: underline;
 }
 
 .banner.err {
@@ -1159,8 +1018,7 @@ input:focus-visible {
       max(1.25rem, env(safe-area-inset-left));
   }
 
-  .connect,
-  .doc {
+  .connect {
     padding: 1.5rem max(1.25rem, env(safe-area-inset-right)) 3rem
       max(1.25rem, env(safe-area-inset-left));
   }
@@ -1191,11 +1049,6 @@ input:focus-visible {
 
   .masthead > div {
     flex-basis: auto;
-  }
-
-  .cta {
-    width: 100%;
-    justify-content: center;
   }
 
   .stats {
@@ -1233,8 +1086,7 @@ input:focus-visible {
   select,
   input,
   .chip,
-  .seg button,
-  .cta {
+  .seg button {
     font-size: 1rem;
   }
 
@@ -1371,10 +1223,5 @@ input:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
-  }
-
-  .loader-bars i {
-    animation: none;
-    transform: scaleY(0.72);
   }
 }

@@ -1,7 +1,7 @@
 {
-  "name": "Conscious Spending Plan for YNAB",
-  "short_name": "CSP for YNAB",
-  "description": "See your YNAB plan as Ramit Sethi’s four Conscious Spending buckets. Your data stays in the browser.",
+  "name": "Tools for YNAB from Chekalsky",
+  "short_name": "Tools for YNAB",
+  "description": "Explore Conscious Spending Plan and Sankey Year over Year. Your data stays in the browser.",
   "start_url": "/",
   "scope": "/",
   "display": "browser",

@@ -20,6 +20,7 @@ const BUCKET_OPTIONS: BucketId[] = [
 ];
 
 export function Tagging(props: {
+  demo?: boolean;
   categories: ResolvedCategory[];
   overrides: PlanOverrides;
   onChange: (next: PlanOverrides) => void;
@@ -61,7 +62,7 @@ export function Tagging(props: {
   function bulkMetric(bucket: ChartBucket, metric: Metric) {
     const metrics = { ...overrides.metrics };
     for (const cat of visible) {
-      if (cat.bucket === bucket) metrics[cat.id] = metric;
+      if (cat.bucket === bucket) delete metrics[cat.id];
     }
     onChange({
       ...overrides,
@@ -79,8 +80,8 @@ export function Tagging(props: {
           <h2>Map categories</h2>
           <p className="lede">
             You can also add a marker to a category name or note—or to a group
-            name—to help the app assign the bucket automatically. Your choices
-            are remembered locally, but markers can be handy for long-term use.
+            name—to help the app assign the bucket automatically.{" "}
+            {props.demo ? "Demo selections reset when you leave." : "Your choices are remembered locally, but markers can be handy for long-term use."}{" "}
             The app checks the category name and note before the YNAB group
             name. The first marker match wins.
           </p>
@@ -126,9 +127,8 @@ export function Tagging(props: {
         <div>
           <h3 className="match-heading">Assigned or Spent</h3>
           <p className="lede">
-            Which YNAB amount to use for each bucket. Assigned usually makes
-            sense for Savings and Investments. You can override a category
-            below.
+            Choose a calculation for each bucket. This resets the individual choices
+            for categories shown in that bucket. You can override them below.
           </p>
           <div className="bulk-metrics">
             {CHART_BUCKETS.map((bucket) => {
@@ -139,6 +139,7 @@ export function Tagging(props: {
                   <span className={`swatch swatch-${bucket}`} />
                   <span>{BUCKET_LABEL[bucket]}</span>
                   <Segmented
+                    label={BUCKET_LABEL[bucket]}
                     value={metric}
                     onChange={(v) => bulkMetric(bucket, v)}
                   />
@@ -229,8 +230,11 @@ export function Tagging(props: {
                       </select>
                     </td>
                     <td>
-                      {cat.bucket !== "ignore" ? (
+                      {cat.bucket === "unmapped" ? (
+                        <span className="muted">Map first</span>
+                      ) : cat.bucket !== "ignore" ? (
                         <Segmented
+                          label={cat.name}
                           value={cat.metric}
                           onChange={(v) => setMetric(cat.id, v)}
                         />
@@ -249,11 +253,12 @@ export function Tagging(props: {
   );
 }
 
-function Segmented(props: { value: Metric; onChange: (v: Metric) => void }) {
+function Segmented(props: { label: string; value: Metric; onChange: (v: Metric) => void }) {
   return (
-    <div className="seg" role="group">
+    <div className="seg" role="group" aria-label={`Metric for ${props.label}`}>
       <button
         type="button"
+        aria-pressed={props.value === "assigned"}
         className={props.value === "assigned" ? "on" : ""}
         onClick={() => props.onChange("assigned")}
       >
@@ -261,6 +266,7 @@ function Segmented(props: { value: Metric; onChange: (v: Metric) => void }) {
       </button>
       <button
         type="button"
+        aria-pressed={props.value === "spent"}
         className={props.value === "spent" ? "on" : ""}
         onClick={() => props.onChange("spent")}
       >

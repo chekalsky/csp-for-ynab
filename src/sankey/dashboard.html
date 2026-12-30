@@ -1,0 +1,75 @@
+
+<aside class="sidebar" id="category-panel" aria-label="Category filters"><div class="sidebar-content"><div class="side-title">
+  <div>
+    <h2><label for="search">Categories</label></h2>
+    <span class="selection-count"><span id="selection-count"></span> selected</span>
+  </div>
+  <div class="quick">
+    <button id="all">All</button>
+    <button id="none">None</button>
+  </div>
+</div>
+<label class="search-wrap"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="search" type="search" class="search" placeholder="Find a group or category" aria-label="Find a group or category"></label>
+<div id="filters"></div></div></aside>
+<main class="main" id="workspace" tabindex="-1" aria-label="Spending comparison">
+<div class="report-heading"><h1 class="dashboard-title">Annual spending</h1>
+<div class="controlbar"><button id="mobile-filters" class="mobile-filter-toggle" aria-expanded="false" aria-controls="category-panel"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="2" fill="currentColor" stroke="none"/></svg>Filters</button></div></div>
+<p class="sr-only" id="notice" aria-live="polite"></p>
+<section class="chart-panel" id="chart-panel" aria-labelledby="chart-title">
+  <h2 id="chart-title" class="sr-only">Spending by year</h2>
+  <div class="chart-tools">
+    <div class="chart-switches">
+      <div class="segments" role="group" aria-label="Comparison level">
+        <button id="groups" class="active" aria-pressed="true">Groups</button>
+        <button id="categories" aria-pressed="false">Categories</button>
+      </div>
+      <div class="segments" role="group" aria-label="Value display">
+        <button id="amounts" class="active" aria-pressed="true">Amounts</button>
+        <button id="percent" aria-pressed="false" title="Category percentages show shares of each year’s spending. Year totals are compared to the first complete year shown.">Percentages</button>
+      </div>
+    </div>
+    <div class="chart-actions">
+      <label class="sort-by-size" title="Rank spending from largest to smallest in each year">
+        <input type="checkbox" id="sort-by-size" aria-controls="chart">Sort by size
+      </label>
+      <button id="reset">Reset view</button>
+      <div class="export-menu">
+        <button id="export-toggle" aria-controls="export-options" aria-expanded="false">Export <span aria-hidden="true">▾</span></button>
+        <div id="export-options">
+          <button id="download"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/></svg>Export CSV</button>
+          <button id="export-png">Export PNG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p id="export-status" class="export-status" role="status" hidden></p>
+  <div class="chart-scroll" id="chart-scroll" aria-label="Spending flow chart">
+    <div class="chart-workspace" id="chart-workspace">
+      <button id="year-toggle" aria-expanded="false" aria-controls="year-picker">
+        <span id="selected-years"></span><span id="edit-years">Edit years</span>
+      </button>
+      <fieldset id="year-picker" class="year-select" aria-label="Years to compare">
+        <p id="baseline-note" class="baseline-note" role="status" hidden></p>
+        <div class="cards" id="cards"></div>
+      </fieldset>
+      <div class="chart-inner" id="chart"></div>
+    </div>
+  </div>
+</section>
+<details class="data-details comparison-panel">
+  <summary>
+    <h2 id="comparison-title">Biggest spending changes</h2>
+    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+  </summary>
+  <p id="comparison-empty" class="comparison-message" role="status" hidden></p>
+  <div id="comparison-content">
+    <div class="comparison-controls">
+      <label for="comparison-from">From year<select id="comparison-from"></select></label>
+      <label for="comparison-to">To year<select id="comparison-to"></select></label>
+    </div>
+    <div class="table-wrap comparison-scroll" tabindex="0" role="region" aria-labelledby="comparison-title">
+      <table class="comparison-table" role="table"><caption id="comparison-caption" class="sr-only"></caption><thead><tr role="row"><th scope="col" id="comparison-name-heading">Group</th><th scope="col" id="comparison-from-heading"></th><th scope="col" id="comparison-to-heading"></th><th scope="col" id="comparison-change-heading">Spending change</th></tr></thead><tbody id="comparison-rows"></tbody><tfoot id="comparison-totals"></tfoot></table>
+    </div>
+  </div>
+</details>
+</main><div id="tooltip" class="tooltip" role="status"></div>
