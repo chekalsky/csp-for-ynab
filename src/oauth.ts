@@ -4,9 +4,13 @@ import { clearAppStorage, disconnectBrowser, signedOutSince, tabStorage } from "
 const PREFIX = "tools-for-ynab.";
 const TOKEN = PREFIX + "token";
 const STATE = PREFIX + "state";
-export type Tool = "csp" | "sankey-yoy";
+// Bump when new data or purposes require a new authorization. Check pending
+// requests too, since an older tab could return after the release.
+export const DATA_USE_VERSION = "income-by-payee-v1";
+export type Tool = "csp" | "sankey-yoy" | "income-breakdown";
 export type Token = {
   accessToken: string;
+  dataUseVersion?: string;
   expiresAt: number;
   issuedAt?: number;
 };
@@ -18,7 +22,8 @@ export function readToken(): Token | null {
     const token = JSON.parse(tabStorage()?.getItem(TOKEN) || "null");
     const disconnected = signedOutSince(token?.issuedAt);
     if (
-      typeof token?.accessToken === "string" &&
+      token?.dataUseVersion === DATA_USE_VERSION &&
+      typeof token.accessToken === "string" &&
       token.accessToken &&
       !disconnected &&
       Number.isFinite(token.expiresAt) &&
@@ -42,7 +47,7 @@ export function authorize(clientId: string, tool: Tool) {
   storage.setItem(
     STATE,
     JSON.stringify({
-      value: state, tool,
+      value: state, tool, dataUseVersion: DATA_USE_VERSION,
       created: Date.now(),
     }),
   );
@@ -71,6 +76,7 @@ export function captureCallback(): string | null {
   const age = Date.now() - expected?.created;
   if (
     !expected?.value ||
+    expected.dataUseVersion !== DATA_USE_VERSION ||
     expected.value !== params.get("state") ||
     !Number.isFinite(age) ||
     age < 0 ||
@@ -96,6 +102,7 @@ export function captureCallback(): string | null {
       TOKEN,
       JSON.stringify({
         accessToken,
+        dataUseVersion: DATA_USE_VERSION,
         issuedAt: Date.now(),
         expiresAt: Date.now() + seconds * 1000,
       }),

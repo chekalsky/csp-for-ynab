@@ -1,4 +1,5 @@
 import { FALLBACK_CURRENCY } from "./format";
+import { fingerprint } from "./session-cache";
 import { ApiError } from "./requests";
 import { firstMarkerHit } from "./mapping";
 import type { Marker } from "./types";
@@ -12,8 +13,6 @@ import type {
 } from "./types";
 
 export type RequestData = (path: string) => Promise<unknown>;
-
-export type ApiKind = "plans" | "budgets";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -55,36 +54,13 @@ function parsePlanSummary(raw: unknown): PlanSummary | null {
   };
 }
 
-export async function listPlans(
-  request: RequestData,
-): Promise<{ kind: ApiKind; plans: PlanSummary[]; defaultPlan: PlanSummary | null }> {
-  const parseList = (
-    key: "plans" | "budgets",
-    body: unknown,
-  ): { plans: PlanSummary[]; defaultPlan: PlanSummary | null } => {
-    const data = asRecord(body);
-    const plans = asArray(data?.[key])
-      .map(parsePlanSummary)
-      .filter((p): p is PlanSummary => p !== null);
-    const defaultPlan =
-      parsePlanSummary(data?.default_plan) ?? parsePlanSummary(data?.default_budget);
-    if (defaultPlan && !plans.some((p) => p.id === defaultPlan.id)) {
-      return { plans: [defaultPlan, ...plans], defaultPlan };
-    }
-    return { plans, defaultPlan };
-  };
-
-  try {
-    const body = await request("/plans");
-    const listed = parseList("plans", body);
-    if (listed.plans.length > 0) return { kind: "plans", ...listed };
-  } catch (err) {
-    if (!(err instanceof ApiError) || (err.status !== 404 && err.status !== 400)) {
-      throw err;
-    }
-  }
-  const body = await request("/budgets");
-  return { kind: "budgets", ...parseList("budgets", body) };
+export async function listPlans(request: RequestData) {
+  const data = asRecord(await request("/plans"));
+  if (!Array.isArray(data?.plans)) throw new Error("Invalid plan list.");
+  const plans = data.plans.map(parsePlanSummary).filter((p): p is PlanSummary => p !== null);
+  const defaultPlan = parsePlanSummary(data.default_plan);
+  if (defaultPlan && !plans.some(p => p.id === defaultPlan.id)) plans.unshift(defaultPlan);
+  return { plans, defaultPlan };
 }
 
 export function pickInitialPlanId(
@@ -128,9 +104,9 @@ function parseCategory(
 }
 
 export async function fetchMonth(
-  request: RequestData, kind: ApiKind, plan: CachedPlan, id: string, markers: Marker[] = [],
+  request: RequestData, plan: CachedPlan, id: string, markers: Marker[] = [],
 ): Promise<CachedMonth> {
-  const data = await request(`/${kind}/${encodeURIComponent(plan.planId)}/months/${id}`);
+  const data = await request(`/plans/${encodeURIComponent(plan.planId)}/months/${id}`);
   const month = asRecord(asRecord(data)?.month);
   if (month?.month !== id || month.deleted || !Array.isArray(month.categories))
     throw new Error("Missing monthly details. Retry to finish loading.");
@@ -171,11 +147,10 @@ function categoriesFromGroups(raw: unknown, markers: Marker[]): CachedCategory[]
 
 export async function loadPlan(
   request: RequestData,
-  kind: ApiKind,
   summary: PlanSummary,
   markers: Marker[],
-): Promise<CachedPlan> {
-  const prefix = "/" + kind + "/" + encodeURIComponent(summary.id);
+): Promise<{ plan: CachedPlan; income: Map<string, number> }> {
+  const prefix = "/plans/" + encodeURIComponent(summary.id);
   const [catBody, monthsBody, settingsBody] = await Promise.all([
     request(`${prefix}/categories`),
     request(`${prefix}/months`),
@@ -202,8 +177,87 @@ export async function loadPlan(
     parseCurrency(settings?.currency_format) ??
     FALLBACK_CURRENCY;
 
-  return {
+  const plan = {
     planId: summary.id, planName: summary.name, currency, fetchedAt: Date.now(),
     categories, months: [], monthIds: [...new Set(monthIds.filter(id => /^\d{4}-\d{2}-01$/.test(id)))],
   };
+  // Keep the monthly Ready to Assign totals separate from plan metadata.
+  return { plan, income: monthlyIncome(monthData) };
+}
+
+function monthlyIncome(data: unknown) {
+  const income = new Map<string, number>();
+  for (const raw of asArray(asRecord(data)?.months)) {
+    const row = asRecord(raw);
+    if (!row || row.deleted || typeof row.month !== "string") continue;
+    if (Number.isSafeInteger(row.income)) income.set(row.month.slice(0, 10), Number(row.income));
+  }
+  return income;
+}
+
+export async function fetchIncome(request: RequestData, planId: string) {
+  return monthlyIncome(await request(`/plans/${encodeURIComponent(planId)}/months`));
+}
+
+export function selectIncome(monthly: ReadonlyMap<string, number>, ids: string[]) {
+  return new Map(ids.map(id => {
+    const amount = monthly.get(id);
+    if (amount === undefined) throw new Error("Missing monthly income from YNAB. Please retry.");
+    return [id, amount];
+  }));
+}
+
+// The category endpoint returns ordinary transactions and individual split
+// lines. Never fetch the full register or retain the underlying transactions.
+export async function fetchIncomePayees(request: RequestData, plan: CachedPlan, income: ReadonlyMap<string, number>) {
+  const ids = [...income.keys()].sort();
+  const category = plan.categories.find(c => c.groupName === "Internal Master Category" &&
+    (c.name === "Inflow: Ready to Assign" || c.name === "Inflow: To be Budgeted"));
+  if (!category || !ids.length) return undefined;
+  const [year, month] = ids[ids.length - 1].split("-").map(Number);
+  const end = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const path = `/plans/${encodeURIComponent(plan.planId)}/categories/${encodeURIComponent(category.id)}/transactions`;
+  const result = asRecord(await request(`${path}?since_date=${ids[0]}&until_date=${end}`));
+  if (!Array.isArray(result?.transactions)) throw new Error("Missing income transactions. Please retry.");
+  const byMonth = new Map(ids.map(id => [id, [] as Record<string, unknown>[]]));
+  const transactionIds = new Set<string>();
+  for (const raw of result.transactions) {
+    const row = asRecord(raw);
+    if (!row || row.deleted || row.category_id !== category.id || typeof row.date !== "string") continue;
+    const monthRows = byMonth.get(row.date.slice(0, 7) + "-01");
+    if (!monthRows) continue;
+    if (!Number.isSafeInteger(row.amount)) throw new Error("Invalid income transaction. Please retry.");
+    if (typeof row.id === "string") transactionIds.add(row.id);
+    monthRows.push(row);
+  }
+
+  const payees = new Map<string, { name: string; amount: number }>();
+  const incomeReconciliation = [];
+  for (const [month, transactions] of byMonth) {
+    // The category feed can include the outgoing side of a transfer that
+    // YNAB omits from income. Only omit the entire unpaired outbound set
+    // when it reconciles this month exactly. Never pick rows by amount.
+    const outgoing = transactions.filter(row => Number(row.amount) < 0 && row.transfer_account_id &&
+      typeof row.transfer_transaction_id === "string" && row.transfer_transaction_id &&
+      !transactionIds.has(row.transfer_transaction_id));
+    const sum = (rows: typeof transactions) => rows.reduce((total, row) => total + Number(row.amount), 0);
+    const gap = income.get(month)! - sum(transactions);
+    const excludedTransfers = gap > 0 && gap === -sum(outgoing) ? gap : 0;
+    if (gap) incomeReconciliation.push({ month, excludedTransfers, difference: gap - excludedTransfers });
+    const skip = new Set(excludedTransfers ? outgoing : []);
+    for (const row of transactions) {
+      if (skip.has(row)) continue;
+      const name = typeof row.payee_name === "string" ? row.payee_name.trim() : "";
+      const key = row.payee_id ? "id:" + row.payee_id : "name:" + name;
+      const previous = payees.get(key);
+      payees.set(key, { name: name || previous?.name || "No payee", amount: (previous?.amount ?? 0) + Number(row.amount) });
+    }
+  }
+  // Keep the rename key stable across years without saving a raw payee ID
+  // or, for transactions without an ID, the original payee name.
+  const rows = [...payees].filter(([, p]) => p.amount !== 0).sort(([, a], [, b]) => b.amount - a.amount);
+  const incomePayees = await Promise.all(rows.map(async ([key, payee]) => ({
+    ...payee, id: await fingerprint(JSON.stringify([plan.planId, key])),
+  })));
+  return { incomePayees, incomeReconciliation };
 }

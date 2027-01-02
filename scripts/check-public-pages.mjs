@@ -6,7 +6,7 @@ const server = await createServer({
   configFile: false, appType: "custom", optimizeDeps: { noDiscovery: true },
   server: { middlewareMode: true, hmr: false, watch: null },
 });
-const { tools, toolIds, origin, product } = await server.ssrLoadModule("/src/tools.ts")
+const { tools, toolIds, homeToolIds, origin, product } = await server.ssrLoadModule("/src/tools.ts")
   .finally(() => server.close());
 const read = file => readFileSync("dist/" + file, "utf8");
 const escape = text => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
@@ -24,8 +24,11 @@ const sitemap = read("sitemap.xml");
 const routes = ["index", "privacy", ...toolIds];
 const urlFor = id => origin + "/" + (id === "index" ? "" : id);
 assert.ok(directory.startsWith("# " + product + "\n\n> "));
+assert.equal(JSON.parse(read("manifest.webmanifest")).name, product);
+assert.ok(home.includes(`property="og:site_name" content="${product}"`));
+assert.ok(home.includes(`aria-label="${product}"`));
 assert.match(directory, /read-only YNAB access/);
-assert.match(home, /<title>Free YNAB Tools – Spending Analysis &amp; Sankey Charts<\/title>/);
+assert.match(home, /<title>Free Tools for YNAB – Spending Analysis &amp; Sankey Charts<\/title>/);
 assert.match(read("_headers"), /\/\*\.md\s+Content-Type: text\/markdown; charset=utf-8\s+X-Robots-Tag: noindex/);
 assert.ok(read("robots.txt").includes("Sitemap: " + origin + "/sitemap.xml"));
 assert.deepEqual([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]).sort(), routes.map(urlFor).sort());
@@ -40,13 +43,17 @@ for (const id of routes) {
   const title = page.match(/<title>(.+?)<\/title>/)?.[1];
   const schema = JSON.parse(page.match(/application\/ld\+json">(.+?)<\/script>/)?.[1] ?? "null");
   assert.ok(title && !titles.has(title), "Missing or duplicate title for " + url);
+  assert.doesNotMatch(title, /YNAB Tools/i);
   titles.add(title);
+  const footer = page.match(/<footer>(.*?)<\/footer>/s)?.[1]?.replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+  assert.ok(footer?.includes("We are not affiliated, associated, or in any way officially connected with YNAB or any of its subsidiaries or affiliates. The official YNAB website can be found at https://www.ynab.com."), url);
+  assert.ok(footer.includes("The names YNAB and You Need A Budget, as well as related names, tradenames, marks, trademarks, emblems, and images are registered trademarks of YNAB."), url);
   assert.ok(schema?.description && !descriptions.has(schema.description), "Missing or duplicate description for " + url);
   descriptions.add(schema.description);
   assert.equal(schema.url, url);
   if (id === "index") {
     assert.equal(schema["@type"], "WebSite");
-    assert.deepEqual(schema.hasPart.map(part => part.url).sort(), toolIds.map(urlFor).sort());
+    assert.deepEqual(schema.hasPart.map(part => part.url).sort(), homeToolIds.map(urlFor).sort());
   }
   if (id === "privacy") assert.equal(schema["@type"], "WebPage");
   assert.equal(page.match(/<h1[ >]/g)?.length, 1, url);
@@ -69,10 +76,13 @@ for (const id of routes) {
   if (!tools[id]) continue;
   const tool = tools[id];
   assert.equal(schema["@type"], "WebApplication");
-  assert.ok(home.includes(`href="/${id}"`) && home.includes(`href="/demo/${id}"`), id);
+  const listed = homeToolIds.includes(id);
+  assert.equal(home.includes(`href="/${id}"`), listed, id);
+  assert.equal(home.includes(`href="/demo/${id}"`), listed, id);
   assert.ok(page.includes(`href="/demo/${id}"`) && page.includes('id="data-access"'), id);
   assert.ok(read("privacy.md").includes(url + "#data-access"), id);
-  assert.ok(read("index.md").includes(url + ")") && directory.includes(tool.useFor), id);
+  assert.equal(read("index.md").includes(url + ")"), listed, id);
+  assert.ok(directory.includes(tool.useFor), id);
   assert.deepEqual(schema.featureList, tool.sections.map(([heading]) => heading));
   for (const text of [tool.summary, tool.access, ...tool.sections.flat(), ...tool.questions.flat()]) {
     assert.ok(doc.includes(text) && page.includes(escape(text)), "Guide mismatch for " + id + " — " + text);
@@ -88,4 +98,12 @@ assert.match(read("404.html"), /Page not found/);
 assert.doesNotMatch(read("404.html"), /<script|rel="canonical"/);
 assert.match(read("privacy.md"), /\| Current month \| 15 minutes \|/);
 assert.match(read("privacy.md"), /Disconnect and clear data/);
+for (const file of ["privacy.html", "privacy.md"]) {
+  const policy = read(file);
+  for (const phrase of ["discard the note text", "access token to keep saved data separate",
+    "Ready to Assign", "network failure reports", "mailto:ilya@chekalsky.com",
+    "two-day limit applies to reuse", ...Object.values(tools).map(tool => tool.purpose)]) {
+    assert.ok(policy.includes(phrase), file + " lacks " + phrase);
+  }
+}
 console.log(`Verified ${routes.length} public pages, Markdown guides, discovery links, 404 and noindex routes.`);

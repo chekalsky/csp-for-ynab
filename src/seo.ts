@@ -1,8 +1,8 @@
-import { isTool, origin, product, toolIds, tools } from "./tools";
+import { isTool, origin, product, homeToolIds, tools } from "./tools";
 
-export const homeTitle = "Free YNAB Tools – Spending Analysis & Sankey Charts";
+export const homeTitle = "Free Tools for YNAB – Spending Analysis & Sankey Charts";
 export const homeDescription = "Explore your YNAB plan with " +
-  new Intl.ListFormat("en").format(toolIds.map(id => tools[id].name)) +
+  new Intl.ListFormat("en").format(homeToolIds.map(id => tools[id].name)) +
   ". Try the free demos or connect once with read-only access.";
 
 export function routeInfo(path: string) {
@@ -43,7 +43,7 @@ export function pageMetadata(path: string) {
     author: { "@type": "Person", name: "Ilya Chekalsky", url: "https://chekalsky.com" },
     ...(home ? {
       "@type": "WebSite",
-      hasPart: toolIds.map(id => ({ "@type": "WebApplication", name: tools[id].title, url: origin + "/" + id })),
+      hasPart: homeToolIds.map(id => ({ "@type": "WebApplication", name: tools[id].title, url: origin + "/" + id })),
     } : guide ? {
       "@type": "WebApplication", applicationCategory: "FinanceApplication", operatingSystem: "Web",
       isAccessibleForFree: true, offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },

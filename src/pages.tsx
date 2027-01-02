@@ -1,3 +1,4 @@
+import { IncomePreview } from "./income/Preview";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BucketPreview } from "./BucketPreview";
 import { authorize, type Tool } from "./oauth";
@@ -42,7 +43,7 @@ export function PublicPage({ children, home = false, workspaceHeader }: {
         <a className="skip" href="#content">Skip to content</a>
         <a className="product" aria-label={product} href="/">
           <img src="/favicon.svg" alt="" width="32" height="32" />
-          <span>Tools for YNAB <small>from Chekalsky</small></span>
+          <span>Tools for YNAB <small>by Chekalsky</small></span>
         </a>
         {workspaceHeader ?? (home ? <WorksWithYnab /> : (
           <a className="back" href="/">
@@ -94,7 +95,7 @@ export function ClearData({ onClear, signedIn = true, inline = false }: {
     </button>
     <dialog ref={dialog} aria-labelledby="clear-title" aria-describedby="clear-detail">
       <h2 id="clear-title">{action}?</h2>
-      <p id="clear-detail">This clears the shared cache and removes CSP category mappings, monthly adjustments, date ranges, filters and Sankey view settings from this browser. Your YNAB plan stays unchanged.</p>
+      <p id="clear-detail">This clears the shared cache, including income and payee totals, and removes CSP category mappings, monthly adjustments, date ranges, filters, custom income and expenses, custom display names and Sankey view settings from this browser. Your YNAB plan stays unchanged.</p>
       <div className="actions">
         <button className="action" onClick={() => dialog.current?.close()}>Cancel</button>
         <button className="action destructive" onClick={() => {
@@ -164,7 +165,7 @@ export function ConnectPage({ config, retryConfig, signedIn, storageBlocked, err
             </div>
             <p className="read-only">Free · Shared read-only access · <a href="/privacy">Privacy</a></p>
           </div>
-          {landing === "csp" ? <BucketPreview /> : <FlowPreview />}
+          {landing === "csp" ? <BucketPreview /> : landing === "income-breakdown" ? <IncomePreview /> : <FlowPreview />}
         </div> : <h1 className="home-title">See where your money goes.</h1>}
         {retryConfig && <p className="callout" role="alert">
           Couldn’t load the YNAB connection settings. <button className="inline-clear" onClick={retryConfig}>Retry</button>
@@ -214,6 +215,20 @@ export function ConnectPage({ config, retryConfig, signedIn, storageBlocked, err
               </a>
             </div>
           </article>
+          {/* Keep off the homepage until launch. See homeToolIds in tools.ts. */}
+          {/*
+          <article className="income-card">
+            <h2><a href="/income-breakdown">{tools["income-breakdown"].name}</a></h2>
+            <p>{tools["income-breakdown"].summary}</p>
+            <IncomePreview />
+            <div className="actions">
+              {primaryAction("income-breakdown", "Open breakdown")}
+              <a className="action" href="/demo/income-breakdown">
+                Try demo<span className="sr-only"> for {tools["income-breakdown"].name}</span>
+              </a>
+            </div>
+          </article>
+          */}
           <article className="upcoming-tools">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -229,8 +244,8 @@ export function ConnectPage({ config, retryConfig, signedIn, storageBlocked, err
           <Shield />
           <div>
             <h2>Your financial data stays in your browser.</h2>
-            <div className="privacy-copy">All tools share one read-only connection to YNAB. This browser reuses YNAB data and Sankey views for up to two days.
-              CSP settings, including adjustments, stay here until you clear them.{" "}
+            <div className="privacy-copy">All tools share one read-only connection to YNAB. Your browser checks category notes for CSP markers, discards the notes and saves assigned amounts, spending, income and Sankey views for up to two days. When a report shows income by payee, your browser groups Ready to Assign transactions, saves payee names and totals for up to two days and discards the transactions.
+              CSP settings and shared display names stay here until cleared or disconnected.{" "}
               <a href="/privacy">Privacy</a>{!storageBlocked && (!landing || !signedIn) &&
                 <> · <ClearData inline signedIn={signedIn} onClear={clear} /></>}
             </div>
@@ -271,53 +286,55 @@ export function Attribution() {
 }
 
 export const privacyIntro = "Apps connect directly to YNAB with read-only access. Your financial data stays on your device and is never uploaded to our servers.";
-export const privacyDate = "2026-12-30";
+export const privacyDate = "2027-01-01";
 export const topics = [
   {
     id: "access", title: "What we read from YNAB",
     body: <>
       <p>You sign in on YNAB’s website. We never see your password. Your browser uses a read-only OAuth token to request data directly from <code>api.ynab.com</code>.</p>
       <p>YNAB’s authorization screen lists the data the token can read, including transactions. We never make any changes to your plan.</p>
-      <p>We use only the YNAB data needed to run the tools you choose. Each tool’s page lists the data it accesses.</p>
+      <p>Your browser checks your YNAB user ID and plan list to match saved data to your account. All tools share a local cache. Whichever tool you open first, we read the selected plan’s currency settings, category groups, categories and available months. We save monthly income, assigned amounts and spending activity and check category names and notes for Conscious Spending Plan (CSP) bucket markers. We keep the matching bucket and discard the note text.</p>
       <ul>
         {Object.entries(tools).map(([id, tool]) => (
-          <li key={id}><a href={`/${id}#data-access`}>{tool.name}</a></li>
+          <li key={id}><a href={`/${id}#data-access`}>{tool.name}</a> {tool.purpose}</li>
         ))}
       </ul>
+      <p>Income Breakdown uses income totals from YNAB’s month summaries. By default, <strong>Show payees</strong> is on and your browser requests Ready to Assign transactions for the selected period. Turn it off to use monthly totals alone on subsequent loads. We group amounts by payee in your browser and discard the transactions. Your browser saves monthly income, payee names, totals by payee and reconciliation amounts in IndexedDB for up to 48 hours. These survive page reloads. Disconnect or clear saved data to remove them sooner.</p>
     </>,
   },
   {
     id: "storage", title: "What your browser saves",
     body: <>
       <p><strong>In this tab.</strong> Session storage holds only the sign-in request and your YNAB access token. Access expires within two hours. Browsers can restore closed tabs.</p>
-      <p><strong>For up to two days.</strong> Your browser saves your plan list, category details, monthly assignments and spending activity in IndexedDB to reduce requests to YNAB. It also remembers your last tool, selected plan and each plan’s {tools["sankey-yoy"].name} view, including whether you chose Amounts or Percentages.</p>
+      <p><strong>For up to two days.</strong> Your browser saves your plan list, category details, monthly income, assignments and spending activity in IndexedDB to reduce requests to YNAB. It also remembers your last tool, selected plan and each plan’s Sankey views, including whether you chose Amounts or Percentages. For {tools["income-breakdown"].name}, this includes the selected year, the <strong>Show payees</strong> setting, filters, custom entries and amounts.</p>
       <table className="cache-times">
-        <caption className="sr-only">How long the tools can reuse monthly data after download</caption>
-        <thead><tr><th scope="col">Month</th><th scope="col">Reuse for up to</th></tr></thead>
+        <caption className="sr-only">How long the tools can reuse spending and assignment data after download</caption>
+        <thead><tr><th scope="col">Spending and assignments</th><th scope="col">Reuse for up to</th></tr></thead>
         <tbody>
           <tr><th scope="row">Current month</th><td>15 minutes</td></tr>
           <tr><th scope="row">Previous month</th><td>1 hour</td></tr>
           <tr><th scope="row">Earlier months</th><td>48 hours</td></tr>
         </tbody>
       </table>
-      <p>We use fingerprints of your account and plan IDs to keep plans separate. We verify your account and plan list on a new connection. We can reuse that check for 15 minutes. We check again before adding missing months to a saved report. When a plan changes or access is lost, we discard outdated downloads. Saved settings have their own lifetimes. Expired records are removed at the next cache check.</p>
+      <p>IndexedDB uses fingerprints of your account ID, plan ID and access token to keep saved data separate. The token itself stays in session storage. We verify your account and plan list on each new connection. We can reuse that check for 15 minutes and check again before adding missing months to a saved report.</p>
+      <p>When your session expires or YNAB rejects your token, we stop using it. Downloads can remain in this browser. We discard outdated downloads when a check shows a changed or removed plan, or if YNAB denies access to a plan or confirms it is unavailable. The two-day limit applies to reuse. Expired records are removed at the next cache check or when you clear saved data.</p>
       <p><strong>Last updated</strong> shows when we loaded the plan details from YNAB. Individual months may be older. Open reports don’t refresh automatically. Choose <strong>Refresh</strong> to reload the plan details and all months needed for the current view.</p>
-      <p><strong>Until you clear them.</strong> Conscious Spending Plan keeps your category mappings, calculation choices, manual adjustment amounts, date ranges, filters and display settings in local storage. These settings stay on this device after your session expires. Choose <strong>Disconnect</strong> or <strong>Clear saved data</strong> to remove them.</p>
+      <p><strong>Until you clear them.</strong> Conscious Spending Plan keeps your category mappings, calculation choices, manual adjustment amounts, date ranges, filters and display settings in local storage. Custom payee, category and group names are shared across tools and years for the same account and plan. Your browser saves them in local storage using category and group IDs and a fingerprint of the payee ID or, if missing, the payee name. These settings stay on this device after your session expires. Choose <strong>Disconnect</strong> or <strong>Clear saved data</strong> to remove them.</p>
       <p>The tools rely on your browser and device for protection. They do not add encryption to browser storage. If storage is limited, some changes may last only for this visit.</p>
     </>,
   },
   {
     id: "hosting", title: "Hosting and analytics",
     body: <>
-      <p>Cloudflare Pages serves the site and receives ordinary web request details such as your IP address and the page you visit. Your YNAB data and access token go directly between your browser and YNAB. We never send them to Cloudflare or any other third party.</p>
-      <p>We don’t sell your data. The app uses no analytics scripts, ads, tracking pixels or remote error reporting.</p>
-      <p>Before we access new types of data or change how we use your data, we’ll update this policy and ask for your consent again.</p>
+      <p>Cloudflare Pages serves the site and receives ordinary web request details such as your IP address and the page you visit. Your browser may also send Cloudflare network failure reports with the requested site URL and connection timing. Your YNAB data and access token go directly between your browser and YNAB. We never send them to Cloudflare or any other third party.</p>
+      <p>We don’t sell your data. The app uses no analytics scripts, ads, tracking pixels or app error reporting services.</p>
+      <p>Before we access new types of data or change how we use your data, we’ll update this policy and ask you to authorize the tools again through YNAB.</p>
     </>,
   },
   {
     id: "downloads", title: "Sharing and downloads",
     body: <>
-      <p>Your browser creates PNG and CSV files on your device. Check them before sharing. Group and category names can still reveal personal details, including numbers without a currency symbol.</p>
+      <p>Your browser creates PNG and CSV files on your device. Check them before sharing. Payee names, group names, categories and custom labels can still reveal personal details, including numbers without a currency symbol.</p>
     </>,
   },
   {
@@ -327,10 +344,10 @@ export const topics = [
         <li><strong>While connected</strong>, choose <strong>Disconnect</strong> in any tool, then confirm <strong>Disconnect and clear data</strong>.</li>
         <li><strong>After your session ends</strong>, use <strong>Clear saved data</strong> on the <a href="/">homepage</a>.</li>
       </ul>
-      <p>This clears downloaded data and settings for all tools in this browser, including CSP mappings and adjustments. We keep a sign-out time in local storage so restored tabs can’t reuse an old session. It contains no account details and is removed at the next session check after two hours.</p>
+      <p>This clears downloaded data and settings for all tools in this browser, including CSP mappings, adjustments and shared display names. We keep a sign-out time in local storage so restored tabs can’t reuse an old session. It contains no account details and is removed at the next session check after two hours.</p>
       <p>You can also clear site data in your browser settings. Delete downloaded files and data on other devices or older sites separately.</p>
       <p>To revoke access at YNAB, open <ExtLink href="https://app.ynab.com/settings">YNAB Account Settings</ExtLink> and choose <strong>Authorized Applications</strong>.</p>
-      <p>For privacy questions or help deleting data, <a href="https://chekalsky.com">contact Ilya Chekalsky</a>. We keep no financial records on our servers.</p>
+      <p>For privacy questions or help deleting data, email Ilya Chekalsky at <a href="mailto:ilya@chekalsky.com">ilya@chekalsky.com</a>. We keep no financial records on our servers.</p>
     </>,
   },
 ];

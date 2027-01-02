@@ -84,3 +84,21 @@ export function preferences(owner?: string) {
     write: (name: string, value: boolean) => !owner || save(key(name), value),
   };
 }
+
+export type PlanNames = Record<string, string>;
+// Keep the original key so existing Income Breakdown renames carry over.
+export const planNamesKey = (owner: string) => "tools-for-ynab.income-names." + owner;
+
+// Display names outlive the short-lived Sankey view. The owner fingerprint
+// covers both the verified YNAB account and the selected plan.
+export function getPlanNames(owner: string): PlanNames {
+  const data = readJson<PlanNames>(planNamesKey(owner));
+  return Object.fromEntries(Object.entries(data ?? {}).filter(([key, name]) =>
+    /^(category|group|payee):.+/.test(key) && typeof name === "string" && name.trim() && name.length <= 100));
+}
+
+export function savePlanNames(owner: string, names: PlanNames) {
+  if (Object.keys(names).length) return save(planNamesKey(owner), names);
+  try { localStorage.removeItem(planNamesKey(owner)); return true; }
+  catch { return false; }
+}

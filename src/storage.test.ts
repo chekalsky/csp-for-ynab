@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { emptyOverrides, getDateRange, getPlanOverrides, preferences, setDateRange, setPlanOverrides } from "./storage";
+import { getPlanNames, savePlanNames, emptyOverrides, getDateRange, getPlanOverrides, preferences, setDateRange, setPlanOverrides } from "./storage";
 import { clearLegacyTabData, disconnectBrowser } from "./browser-storage";
 
 test("CSP settings stay with the verified account and plan", () => {
@@ -63,4 +63,27 @@ test("old tab cache is removed without touching OAuth or unrelated keys", () => 
   expect(sessionStorage.length).toBe(3);
   for (const key of ["tools-for-ynab.token", "tools-for-ynab.state", "other"])
     expect(sessionStorage.getItem(key)).toBe("value");
+});
+
+test("existing Income Breakdown renames carry over to the shared plan settings", () => {
+  localStorage.setItem("tools-for-ynab.income-names.owner", JSON.stringify({
+    "group:1": "Home", "category:2": "Rent", "payee:3": "Salary", "invalid:4": "Other",
+  }));
+  expect(getPlanNames("owner")).toEqual({ "group:1": "Home", "category:2": "Rent", "payee:3": "Salary" });
+});
+
+test("Shared renames survive expiry, stay plan-specific and clear explicitly or on disconnect", () => {
+  vi.useFakeTimers();
+  try {
+    const names = { "group:home": "Housing", "category:home": "Mortgage", "payee:home": "Salary" };
+    expect(savePlanNames("plan-a", names)).toBe(true);
+    vi.advanceTimersByTime(365 * 86400000);
+    expect(getPlanNames("plan-a")).toEqual(names);
+    expect(getPlanNames("plan-b")).toEqual({});
+    savePlanNames("plan-a", {});
+    expect(getPlanNames("plan-a")).toEqual({});
+    savePlanNames("plan-b", names);
+    disconnectBrowser();
+    expect(getPlanNames("plan-b")).toEqual({});
+  } finally { vi.useRealTimers(); }
 });

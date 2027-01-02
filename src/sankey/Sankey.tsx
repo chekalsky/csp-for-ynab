@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { usePlanNames } from "../PlanNames";
+import { useLayoutEffect, useRef } from "react";
 import { BUCKET_COLORS, BUCKET_LABEL, CHART_BUCKETS, type CachedPlan } from "../types";
 import type { Settings } from "../session-cache";
 import { lastUpdatedLabel, updateDetail } from "../format";
@@ -14,7 +15,14 @@ export default function Sankey({ plan, settings, account, onPrivate, demo = fals
   demo?: boolean; plan: CachedPlan; settings?: Settings; account?: Settings; onPrivate?: (value: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const { names, edit, clear } = usePlanNames();
+  const currentNames = useRef(names);
+  const dashboard = useRef<ReturnType<typeof mountDashboard> | null>(null);
+  useLayoutEffect(() => {
+    currentNames.current = names;
+    dashboard.current?.setNames(names);
+  }, [names]);
+  useLayoutEffect(() => {
     const host = ref.current!;
     host.innerHTML = markup;
     if (!demo) {
@@ -26,7 +34,8 @@ export default function Sankey({ plan, settings, account, onPrivate, demo = fals
       time.textContent = lastUpdatedLabel(updated);
       host.querySelector(".dashboard-title")!.after(time);
     }
-    return mountDashboard(host, spending(plan), {
+    dashboard.current = mountDashboard(host, spending(plan), {
+      names: currentNames.current, edit, clear,
       groupColors: demo ? demoColors : undefined,
       view: {
         level: demo && window.matchMedia("(max-width: 600px)").matches ? "groups" : "categories",
@@ -38,7 +47,11 @@ export default function Sankey({ plan, settings, account, onPrivate, demo = fals
         onPrivate?.(view.display === "percent");
       },
     });
-  }, [plan, settings, account, onPrivate, demo]);
+    return () => {
+      dashboard.current?.destroy();
+      dashboard.current = null;
+    };
+  }, [plan, settings, account, onPrivate, demo, edit, clear]);
   return <div className="sankey">
     <div className="layout">
       <div className="dashboard-content" ref={ref} />

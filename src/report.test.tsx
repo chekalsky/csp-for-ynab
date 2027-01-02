@@ -7,7 +7,9 @@ import { formatPct, updateDetail } from "./format";
 import { reportCategories, resolveCategory } from "./mapping";
 import { annualItems, chartSeries } from "./sankey/comparison";
 import { spending } from "./sankey/plan";
-import { emptyOverrides } from "./storage";
+import { emptyOverrides, savePlanNames } from "./storage";
+import { PlanNamesProvider } from "./PlanNames";
+import { displayRecords } from "./sankey/data";
 import type { CachedPlan } from "./types";
 
 const now = new Date("2026-12-20T12:00Z");
@@ -25,13 +27,13 @@ function fixture() {
   return plan;
 }
 
-function render(plan: CachedPlan, hidden = false) {
-  return renderToStaticMarkup(<Dashboard
+function render(plan: CachedPlan, hidden = false, owner?: string) {
+  return renderToStaticMarkup(<PlanNamesProvider owner={owner}><Dashboard
     plan={plan} markers={parseConfig(null).markers} months={plan.months}
     monthIds={plan.monthIds} range={{ id: "last_12" }} rangeReady
     rangeMessage={null} rateLimited={false} error={null} overrides={emptyOverrides()}
     hideAmounts={hidden} onHideAmounts={() => {}} onOverrides={() => {}} onRange={() => {}}
-  />);
+  /></PlanNamesProvider>);
 }
 
 test("CSP uses signed net amounts, consistent shares and no false 100% donut", () => {
@@ -95,4 +97,24 @@ test("a refund-only month has no percentage shares and still shows its net amoun
   expect(html).toContain("Shares are unavailable");
   expect(html).toContain("-€240.00");
   expect(html).not.toMatch(/NaN|Infinity|100% · Spent/);
+});
+
+test("shared labels stay in one plan and never change marker mapping or hide spending", () => {
+  const plan = fixture();
+  const names = { "group:a": "Credit Card Payments", "category:rent": "Inflow: Ready to Assign",
+    "group:b": "Credit Card Payments", "category:refund": "Rebate €500" };
+  savePlanNames("one", names);
+  const csp = render(plan, false, "one");
+  expect(csp).toContain("Rename category group Credit Card Payments");
+  expect(csp).toContain("Bucket for Inflow: Ready to Assign");
+  expect(csp).toContain("Metric for Rebate €500");
+  expect(csp).toContain("€960.00");
+  expect(render(plan, true, "one")).not.toContain("€");
+  expect(render(plan, false, "two")).not.toContain("Rebate");
+  const { records } = spending(plan, now);
+  const renamed = displayRecords(records, names);
+  expect(renamed.map(r => r.group)).toEqual(["Credit Card Payments", "Credit Card Payments (2)"]);
+  expect(renamed.map(r => r.name)).toEqual(["Inflow: Ready to Assign", "Rebate €500"]);
+  expect(renamed.map(r => r.values)).toEqual(records.map(r => r.values));
+  expect(displayRecords(records, { "group:a": "Housing" }).map(r => r.group)).toEqual(["Housing", "Home"]);
 });

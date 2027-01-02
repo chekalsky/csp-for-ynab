@@ -1,4 +1,5 @@
 import { bookkeeping } from "../mapping";
+import type { PlanNames } from "../storage";
 import type { CurrencyFormat } from "../types";
 
 export type Plan = {
@@ -36,6 +37,7 @@ export type ChartData = {
     name: string;
     group: string;
     groupId?: string;
+    originalGroup?: string;
     values: Record<string, number[]>;
   }[];
 };
@@ -135,23 +137,29 @@ export function chartData(
   orderedRecords.sort(
     (a, b) => groupOrder.indexOf(a.groupId ?? a.group) - groupOrder.indexOf(b.groupId ?? b.group),
   );
-  // Distinguish identically named groups in the sidebar, chart and exports.
-  const labels = new Map<string, string>();
-  const used = new Set<string>();
-  for (const row of orderedRecords) {
-    const key = row.groupId ?? row.group;
-    if (!labels.has(key)) {
-      let name = row.group;
-      for (let n = 2; used.has(name); n++) name = row.group + " (" + n + ")";
-      labels.set(key, name);
-      used.add(name);
-    }
-    row.group = labels.get(key)!;
-  }
   return {
     years,
     partialYears: years.filter((y) => y === now.getUTCFullYear()),
     currency: plan.currency_format,
-    records: orderedRecords,
+    records: displayRecords(orderedRecords),
   };
+}
+
+// Apply aliases after filtering. Distinguish equal group labels in the sidebar,
+// chart and exports without ever using a display name as a saved identifier.
+export function displayRecords(records: ChartData["records"], names: PlanNames = {}) {
+  const labels = new Map<string, string>();
+  const used = new Set<string>();
+  return records.map(row => {
+    const originalGroup = row.originalGroup ?? row.group;
+    const key = row.groupId ?? originalGroup;
+    if (!labels.has(key)) {
+      const base = names["group:" + key] || originalGroup;
+      let label = base;
+      for (let n = 2; used.has(label); n++) label = base + " (" + n + ")";
+      labels.set(key, label);
+      used.add(label);
+    }
+    return { ...row, originalGroup, group: labels.get(key)!, name: names["category:" + row.id] || row.name };
+  });
 }

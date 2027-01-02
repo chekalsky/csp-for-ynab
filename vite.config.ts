@@ -90,6 +90,8 @@ function previewPages(): Plugin {
 
 export default defineConfig(({ isPreview }) => ({
   appType: isPreview ? "mpa" : "spa",
+  server: { host: "localhost", forwardConsole: false },
+  preview: { host: "localhost" },
   plugins: [react(), reactRefreshShim(), versionPublicAssets(), previewPages()],
   test: {
     setupFiles: ["./src/test-setup.ts"],

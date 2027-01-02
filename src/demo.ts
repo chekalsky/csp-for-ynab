@@ -31,6 +31,7 @@ export function demoPlan(now = new Date()): CachedPlan {
   const months = monthIds.map((month, i) => ({
     month,
     deleted: false,
+    income: (4900 + Math.floor(i / 12) * 450 + (i % 6 === 4 ? 1700 : 0)) * 1000,
     amounts: Object.fromEntries(categories.map(([bucket, name, budget, spent], j) => {
       const retired = name === "Former gym membership" && i < 30;
       const season = Math.cos((Number(month.slice(5, 7)) - 1) * Math.PI / 6);
@@ -56,4 +57,14 @@ export function demoPlan(now = new Date()): CachedPlan {
     currency: { ...FALLBACK_CURRENCY, decimal_separator: ".", group_separator: ",", example_format: "123,456.78" },
     categories: rows, months, monthIds,
   };
+}
+
+export function demoIncomePayees(plan: CachedPlan, year: number) {
+  const months = plan.months.filter(m => m.month.startsWith(year + "-"));
+  const total = months.reduce((sum, m) => sum + m.income!, 0);
+  return [
+    { id: "studio", name: "Northwind Studio", amount: total - months.length * 2120000 },
+    { id: "elm", name: "Elm & Co", amount: months.length * 2000000 },
+    { id: "bank", name: "River Bank", amount: months.length * 120000 },
+  ];
 }

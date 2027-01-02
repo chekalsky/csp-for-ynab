@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Token, Tool } from "./oauth";
 import type { BrowserCache } from "./session-cache";
 import { lastTool, Session, requiredMonths, type Selection } from "./session";
 import { ApiError } from "./requests";
+import { PlanNamesProvider } from "./PlanNames";
 import { getDateRange, getPlanOverrides, setDateRange, setPlanOverrides, emptyOverrides, preferences } from "./storage";
 import type { AppConfig, DateRange } from "./types";
 import { ToolNav } from "./ToolNav";
@@ -10,6 +11,8 @@ import { ClearData, PublicPage } from "./pages";
 import { Loader, type MonthProgress } from "./SpendingProgress";
 import { savedDisplay } from "./sankey/view";
 import { privateLabel } from "./sankey/privacy";
+import { restoreIncomeView, type View } from "./income/model";
+const Income = lazy(() => import("./income/Income"));
 const Sankey = lazy(() => import("./sankey/Sankey"));
 const Dashboard = lazy(() => import("./Dashboard").then(m => ({ default: m.Dashboard })));
 
@@ -20,8 +23,8 @@ type Report = {
   plan: Awaited<ReturnType<Session["load"]>>;
 };
 
-export default function Workspace({ resume, onResume, config, cache, limited, token, tool, change, onExpire, disconnect }: {
-  resume: boolean; onResume: (tool: Tool) => void;
+export default function Workspace({ fromOAuth, resume, onResume, config, cache, limited, token, tool, change, onExpire, disconnect }: {
+  fromOAuth: boolean; resume: boolean; onResume: (tool: Tool) => void;
   config: AppConfig; cache: BrowserCache; limited: boolean; token: Token; tool: Tool; change: (tool: Tool) => void;
   onExpire: () => void; disconnect: () => void;
 }) {
@@ -29,7 +32,8 @@ export default function Workspace({ resume, onResume, config, cache, limited, to
   const [selection, setSelection] = useState<Selection>();
   const [requested, request] = useState<{ id?: string; refresh?: boolean | "retry"; recheck?: boolean; keepOwner?: string }>({});
   const [report, setReport] = useState<Report>();
-  const [range, setRange] = useState<DateRange>({ id: "last_12" });
+  const [incomeView, setIncomeView] = useState<View>();
+  const [cspRange, setRange] = useState<DateRange>({ id: "last_12" });
   const [overrides, setOverrides] = useState(emptyOverrides);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState<MonthProgress | null>({ ids: [], ready: new Set() });
@@ -52,10 +56,10 @@ export default function Workspace({ resume, onResume, config, cache, limited, to
   }
 
   useEffect(() => {
-    const current = new Session(token.accessToken, cache, config.markers);
+    const current = new Session(token.accessToken, cache, config.markers, fromOAuth);
     setSession(current);
     return () => current.close();
-  }, [token, config, cache]);
+  }, [token, config, cache, fromOAuth]);
 
   useEffect(() => {
     if (!session) return;
@@ -66,6 +70,7 @@ export default function Workspace({ resume, onResume, config, cache, limited, to
     if (!requested.refresh) setReport(undefined);
     session.select(requested.id, !!requested.refresh, requested.recheck).then(next => {
       if (!active) return;
+      setIncomeView(restoreIncomeView(next.plan.monthIds, next.settings.read("income-breakdown")));
       setHideCsp(preferences(next.account).read("hideAmounts"));
       setHidden(savedDisplay(next.settings, next.accountSettings) === "percent");
       if (resumeOnce.current) {
@@ -82,6 +87,10 @@ export default function Workspace({ resume, onResume, config, cache, limited, to
     return () => { active = false; };
   }, [session, requested, onResume]);
 
+  const income = tool === "income-breakdown";
+  const incomeMode = income ? (incomeView?.showPayees === false ? "total" : "payees") : undefined;
+  const year = incomeView?.year;
+  const range = useMemo<DateRange>(() => income ? { id: "year", year } : cspRange, [income, year, cspRange]);
   useEffect(() => {
     if (!session || !selection) return;
     const ids = requiredMonths(selection.plan, tool, range);
@@ -97,23 +106,24 @@ export default function Workspace({ resume, onResume, config, cache, limited, to
     setReport(previous => refresh && previous?.source.owner === selection.owner ? previous : undefined);
     const ready = new Set<string>();
     setProgress({ ids, ready: new Set() });
-    if (!ids.length && tool === "sankey-yoy") {
+    if (!ids.length && tool !== "csp") {
       setReport(undefined);
-      setError("Sankey Year over Year needs a complete calendar year. You can still use Conscious Spending Plan.");
+      setError(income ? "This plan has no months to report yet." :
+        "Sankey Year over Year needs a complete calendar year. You can still use Income Breakdown Sankey.");
       setProgress(null);
       return;
     }
     session.load(selection, ids, refresh, signal, month => {
       ready.add(month);
       setProgress({ ids, ready: new Set(ready) });
-    })
+    }, incomeMode)
       .then(result => {
         if (signal.aborted) return;
         setReport({ source: selection, tool, range, plan: result });
         setProgress(null);
       }).catch(e => { if (!signal.aborted) failed(e); });
     return () => controller.abort();
-  }, [session, selection, tool, range]);
+  }, [session, selection, tool, range, income, incomeMode]);
 
   const current = report?.tool === tool && report.range === range &&
     (!selection || selection.owner === report.source.owner) ? report : undefined;
@@ -130,9 +140,12 @@ export default function Workspace({ resume, onResume, config, cache, limited, to
   const plan = current?.plan;
   const csp = tool === "csp" && (plan ?? selection?.plan);
   const plans = source?.catalog.plans ?? [];
-  const maskPlan = tool === "csp" ? hideCsp : hidden;
+  const maskPlan = tool === "csp" ? hideCsp : income ? !!incomeView?.hidden : hidden;
   const saveError = () => setUnsaved(true);
-  const loading = progress && <Loader progress={progress} refreshing={!!plan} />;
+  const waitingForIncome = income && progress && progress.ids.length > 0 && progress.ready.size === progress.ids.length;
+  const loading = progress && (waitingForIncome
+    ? <Loader label={incomeMode === "payees" ? "Loading income sources" : "Loading income"} refreshing={!!plan} />
+    : <Loader progress={progress} refreshing={!!plan} />);
   return <PublicPage workspaceHeader={<>
       <ToolNav tool={tool} change={change} />
       <div className="workspace-actions">
@@ -168,24 +181,32 @@ export default function Workspace({ resume, onResume, config, cache, limited, to
         {plan && <strong>Refresh failed. Showing the previous report. </strong>}{error}
       </p>}
       {(!csp || plan) && loading}
-      <Suspense fallback={loading ?? <Loader label="Opening dashboard…" />}>
-        {current && plan && tool === "sankey-yoy" &&
-          <Sankey plan={plan} settings={current.source.settings} account={current.source.accountSettings} onPrivate={setHidden} />}
-        {csp && source && owner &&
-          <main className="demo"><Dashboard key={owner} plan={csp} owner={owner} markers={config.markers}
-            hideAmounts={hideCsp} onHideAmounts={value => {
-              if (!preferences(source.account).write("hideAmounts", value)) saveError();
-              setHideCsp(value);
-            }}
-            months={csp.months} monthIds={csp.monthIds} range={range} onRange={r => {
-              if (!setDateRange(owner, r)) saveError();
-              setRange(r);
-            }} overrides={overrides} onOverrides={o => {
-              if (!setPlanOverrides(owner, o)) saveError();
-              setOverrides(o);
-            }} onStorageError={saveError} loading={plan ? null : loading} rateLimited={false} rangeReady={!!plan}
-            rangeMessage={null} error={plan ? null : error || null} /></main>}
-      </Suspense>
+      <PlanNamesProvider key={owner} owner={owner}>
+        <Suspense fallback={loading ?? <Loader label="Opening dashboard…" />}>
+          {income && current && plan && incomeView &&
+            <Income key={current.source.owner + year} plan={plan} settings={current.source.settings}
+              view={incomeView} onView={next => {
+                current.source.settings.write("income-breakdown", next);
+                setIncomeView(next);
+              }} />}
+          {current && plan && tool === "sankey-yoy" &&
+            <Sankey plan={plan} settings={current.source.settings} account={current.source.accountSettings} onPrivate={setHidden} />}
+          {csp && source && owner &&
+            <main className="demo"><Dashboard key={owner} plan={csp} owner={owner} markers={config.markers}
+              hideAmounts={hideCsp} onHideAmounts={value => {
+                if (!preferences(source.account).write("hideAmounts", value)) saveError();
+                setHideCsp(value);
+              }}
+              months={csp.months} monthIds={csp.monthIds} range={range} onRange={r => {
+                if (!setDateRange(owner, r)) saveError();
+                setRange(r);
+              }} overrides={overrides} onOverrides={o => {
+                if (!setPlanOverrides(owner, o)) saveError();
+                setOverrides(o);
+              }} onStorageError={saveError} loading={plan ? null : loading} rateLimited={false} rangeReady={!!plan}
+              rangeMessage={null} error={plan ? null : error || null} /></main>}
+        </Suspense>
+      </PlanNamesProvider>
     </div>
   </PublicPage>;
 }

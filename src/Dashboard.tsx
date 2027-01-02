@@ -22,7 +22,7 @@ import { reportCategories, resolveCategory, type ResolvedCategory } from "./mapp
 import { inputToMonth, lastLiveMonth, monthToInput, pastYears, RANGE_PRESETS, rangeComplete, spansYears, utcMonthStart } from "./range";
 import { preferences } from "./storage";
 import { Tagging } from "./Tagging";
-import { privateLabel } from "./sankey/privacy";
+import { categoryLabels, usePlanNames } from "./PlanNames";
 import {
   BUCKET_LABEL,
   BUCKET_COLORS,
@@ -84,19 +84,14 @@ export function Dashboard(props: {
   const months = useMemo(() => excludeCurrentMonth
     ? rangeMonths.filter(m => m.month !== utcMonthStart())
     : rangeMonths, [rangeMonths, excludeCurrentMonth]);
+  const { names } = usePlanNames();
   const categories = useMemo(
     () =>
       reportCategories(plan.categories, months).filter(c => !ignoreHidden || !c.hidden).map((c) => {
         const resolved = resolveCategory(c, markers, overrides, ignoreHidden);
-        if (!hideAmounts) return resolved;
-        return {
-          ...resolved,
-          name: privateLabel(c.name, true) || "Category",
-          groupId: c.groupId || c.groupName,
-          groupName: privateLabel(c.groupName, true) || "Group",
-        };
+        return { ...resolved, ...categoryLabels(c, names, hideAmounts) };
       }),
-    [plan.categories, months, markers, overrides, ignoreHidden, hideAmounts],
+    [plan.categories, months, markers, overrides, ignoreHidden, hideAmounts, names],
   );
   const chartCategories = categories.filter((c) => {
     if (c.bucket === "ignore" && !showIgnored) return false;

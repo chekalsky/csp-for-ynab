@@ -11,6 +11,8 @@ import type { AppConfig } from "./types";
 
 const Workspace = lazy(() => import("./Workspace"));
 const Demo = lazy(() => import("./DemoPage").then(m => ({ default: m.DemoPage })));
+// Only a fresh authorization should override an existing plan preference.
+const fromOAuth = location.pathname === "/" && new URLSearchParams(location.hash.slice(1)).has("access_token");
 const callbackError = location.pathname === "/" ? captureCallback() : null;
 const requestedPath = location.pathname.replace(/\/$/, "") || "/";
 const route = requestedPath === "/example" ? "/demo/csp" : requestedPath;
@@ -64,9 +66,24 @@ export function App() {
   if (missing) return <NotFoundPage />;
   if (route === "/privacy") return <PrivacyPage />;
   if (isDemo) return <Suspense fallback={<Loader label="Loading demo…" />}>
-    <Demo tool={initialTool} />
+    <DemoWorkspace />
   </Suspense>;
   return <Connection />;
+}
+
+function DemoWorkspace() {
+  const [tool, setTool] = useState<Tool>(initialTool ?? "csp");
+  useEffect(() => {
+    const back = () => setTool(routeInfo(location.pathname).tool ?? "csp");
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+  useEffect(() => { page("/demo/" + tool); }, [tool]);
+  return <Demo tool={tool} change={id => {
+    history.pushState(null, "", "/demo/" + id);
+    setTool(id);
+    window.scrollTo(0, 0);
+  }} />;
 }
 
 function Connection() {
@@ -167,7 +184,7 @@ function Connection() {
   if (configFailed) return <BootError retry={retryConfig} />;
   if (!config || !cache) return <Loader label="Opening your tools…" />;
   return <Suspense fallback={<Loader label="Opening your tools…" />}>
-    <Workspace resume={route === "/app"} onResume={setTool} cache={cache} limited={limited} config={config} token={token} tool={tool} onExpire={expire} disconnect={disconnect}
+    <Workspace fromOAuth={fromOAuth} resume={route === "/app"} onResume={setTool} cache={cache} limited={limited} config={config} token={token} tool={tool} onExpire={expire} disconnect={disconnect}
       change={id => {
         history.pushState(null, "", "/app/" + id);
         setTool(id);

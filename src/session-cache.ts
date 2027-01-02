@@ -11,11 +11,11 @@ function usable(entry: RecordEntry, now = Date.now()) {
 
 export type Settings = {
   read<T>(name: string): T | null;
-  write(name: string, value: unknown): void;
+  write(name: string, value: unknown, persist?: boolean): void;
 };
 
 // Load the small records once so dashboards can restore their initial state
-// synchronously. Monthly data is loaded separately after verifying plan access.
+// synchronously. Spending details load separately after verifying plan access.
 export class BrowserCache {
   available = true;
   private entries = new Map<string, RecordEntry>();
@@ -52,15 +52,15 @@ export class BrowserCache {
     return this;
   }
 
-  // Only keep downloaded metadata for the verified catalog. User choices
+  // Keep downloads only for the verified catalog. User choices
   // have their own lifetime and are never treated as proof of plan access.
   async prune(owners: ReadonlyMap<string, string>, deny = false) {
     const discard = (entry: RecordEntry) => {
       if (!usable(entry)) return true;
       if (entry.key.endsWith(".catalog"))
         return deny || entry.key !== "connection." + this.key + ".catalog";
-      if (!entry.key.endsWith(".meta")) return false;
-      const owner = entry.key.split(".")[1];
+      const [scope, owner, kind] = entry.key.split(".");
+      if (scope !== "plan" || (kind !== "meta" && kind !== "income")) return false;
       return !owners.has(owner) || owners.get(owner) !== (entry.value as { revision?: string })?.revision;
     };
     for (const [key, entry] of this.entries) if (discard(entry)) this.entries.delete(key);
@@ -83,14 +83,19 @@ export class BrowserCache {
         const entry = this.entries.get(prefix + "." + name);
         return !this.expired && entry && usable(entry) ? entry.value as T : null;
       },
-      write: (name, value) => {
+      write: (name, value, persist = true) => {
         if (this.expired) return;
         const key = prefix + "." + name;
         const previous = this.entries.get(key);
         if (previous && usable(previous) && previous.value === value) return;
         const entry = { key, savedAt: Date.now(), value };
         this.entries.set(key, entry);
-        void transaction("cache", store => store.put(entry)).catch(this.unavailable);
+        if (!persist) return;
+        void transaction("cache", store => {
+          store.put(entry);
+          // Submit the single write before a rapid page reload can cancel it.
+          store.transaction.commit?.();
+        }).catch(this.unavailable);
       },
     };
   }

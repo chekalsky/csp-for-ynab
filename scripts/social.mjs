@@ -13,15 +13,21 @@ const ribbons = ["#294c60", "#17755e", "#c24e1f"].map((color, i) => {
   return `<path fill="none" d="M732 ${y} C832 ${y} 827 ${target} 918 ${target} S1032 ${y+15} 1122 ${y+15}" stroke="${color}" opacity=".36" stroke-width="58"/>
     <path d="M732 ${y-29}v58 M918 ${target-29}v58 M1122 ${y-14}v58" stroke="${color}" stroke-width="15"/>`;
 }).join("");
+const income = ["#294c60", "#c24e1f", "#8171ad", "#17755e"].map((color, i) => {
+  const y = 229 + i * 58, end = 178 + i * 92;
+  return `<path fill="none" d="M804 ${y} C940 ${y} 969 ${end} 1110 ${end}" stroke="${color}" opacity=".36" stroke-width="58"/>
+    <path d="M804 ${y-29}v58 M1110 ${end-29}v58" stroke="${color}" stroke-width="15"/>`;
+}).join("");
 for (const [file, first, last, caption, art] of [
-  ["og", "See where your", "money goes.", "Conscious Spending Plan and Sankey Year over Year", donut],
+  ["og", "See where your", "money goes.", "Spending plans, cash flow and annual comparisons.", donut],
+  ["og-income-breakdown", "Income", "Breakdown Sankey", "Follow a year of income and expenses in YNAB.", income],
   ["og-csp", "Conscious", "Spending Plan", "See your YNAB plan in four spending buckets.", donut],
   ["og-sankey-yoy", "Sankey", "Year over Year", "Compare YNAB category spending across years.", ribbons],
 ]) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
     <rect width="1200" height="630" fill="#eaf6f0"/>${mark}
     <g font-family="Arial, sans-serif" fill="#162f2b">
-      <text x="164" y="112" font-size="32" font-weight="bold">Tools for YNAB <tspan fill="#405953" font-weight="normal">from Chekalsky</tspan></text>
+      <text x="164" y="112" font-size="32" font-weight="bold">Tools for YNAB <tspan fill="#405953" font-weight="normal">by Chekalsky</tspan></text>
       <g font-size="79" font-weight="bold" letter-spacing="-3">
         <text x="72" y="288">${first}</text><text x="72" y="377">${last}</text>
       </g>

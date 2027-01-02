@@ -1,3 +1,6 @@
+import { displayRecords } from "./data";
+import { renameTitle } from "../PlanNames";
+import { downloadPNG } from "./download";
 import { formatCompactMoney, formatMoney } from "../format";
 import { flowNodes, ribbonPath } from "./flow";
 import { spendingSVG } from "./png";
@@ -26,13 +29,14 @@ export function mountDashboard(host, DATA, preferences = {}) {
 
   ("use strict");
 
-  const years = DATA.years,
-    records = DATA.records.map((r, i) => ({
-      ...r,
-      sourceId: r.id || String(i),
-      id: i,
-    }));
-  const groupNames = [...new Set(records.map((r) => r.group))];
+  const years = DATA.years;
+  const rows = names => displayRecords(DATA.records, names).map((r, i) => ({
+    ...r,
+    sourceId: r.id || String(i),
+    id: i,
+  }));
+  let records = rows(preferences.names);
+  let groupNames = [...new Set(records.map((r) => r.group))];
   const palette = [
     "#007f86",
     "#b46b00",
@@ -48,9 +52,10 @@ export function mountDashboard(host, DATA, preferences = {}) {
     "#8e6643",
     "#7c6f95",
   ];
-  const colors = Object.fromEntries(
-    groupNames.map((g, i) => [g, preferences.groupColors?.get(g) ?? palette[i % palette.length]]),
-  );
+  const originalGroups = [...new Set(DATA.records.map(r => r.group))];
+  const groupColors = originalGroups.map((g, i) => preferences.groupColors?.get(g) ?? palette[i % palette.length]);
+  const colorMap = () => Object.fromEntries(groupNames.map((g, i) => [g, groupColors[i]]));
+  let colors = colorMap();
   const $ = (id) => document.getElementById(id),
     esc = (s) =>
       String(s).replace(
@@ -163,6 +168,9 @@ export function mountDashboard(host, DATA, preferences = {}) {
     return annualItems(records, years, state.selected, state.level);
   }
 
+  function renameButton(kind, index) {
+    return `<button class="rename" title="${renameTitle(kind)}" data-rename="${kind}" data-row="${index}"></button>`;
+  }
   function buildFilters() {
     const query = $("search").value.toLocaleLowerCase();
     $("filters").innerHTML = groupNames
@@ -174,7 +182,7 @@ export function mountDashboard(host, DATA, preferences = {}) {
         if (!matches.length) return "";
         const count = children.filter((r) => state.selected.has(r.id)).length;
         const gi = groupNames.indexOf(g);
-        return `<div class="filter-group"><div class="group-heading"><label><input type="checkbox" data-group="${gi}" ${count === children.length ? "checked" : ""}><span class="swatch" style="background:${colors[g]}"></span><span class="group-name">${esc(clean(g))}</span><span class="group-count" data-count="${gi}">${count}/${children.length}</span></label><button class="expand" aria-label="Show or hide categories in ${esc(clean(g))}" aria-expanded="${query ? "true" : "false"}" data-expand="${gi}">${chevron}</button></div><div class="children" id="children-${gi}" ${query ? "" : "hidden"}>${matches.map((r) => `<label class="child"><input type="checkbox" data-category="${r.id}" ${state.selected.has(r.id) ? "checked" : ""}><span>${esc(clean(r.name))}</span></label>`).join("")}</div></div>`;
+        return `<div class="filter-group"><div class="group-heading"><label><input type="checkbox" data-group="${gi}" ${count === children.length ? "checked" : ""}><span class="swatch" style="background:${colors[g]}"></span><span class="group-name">${esc(clean(g))}</span><span class="group-count" data-count="${gi}">${count}/${children.length}</span></label>${renameButton("group", children[0].id)}<button class="expand" aria-label="Show or hide categories in ${esc(clean(g))}" aria-expanded="${query ? "true" : "false"}" data-expand="${gi}">${chevron}</button></div><div class="children" id="children-${gi}" ${query ? "" : "hidden"}>${matches.map((r) => `<div class="filter-row"><label class="child"><input type="checkbox" data-category="${r.id}" ${state.selected.has(r.id) ? "checked" : ""}><span>${esc(clean(r.name))}</span></label>${renameButton("category", r.id)}</div>`).join("")}</div></div>`;
       })
       .join("");
     syncFilters();
@@ -211,6 +219,11 @@ export function mountDashboard(host, DATA, preferences = {}) {
       );
       e.textContent =
         rs.filter((r) => state.selected.has(r.id)).length + "/" + rs.length;
+    });
+    document.querySelectorAll("[data-rename]").forEach(button => {
+      const row = records[+button.dataset.row];
+      const kind = button.dataset.rename;
+      button.setAttribute("aria-label", renameTitle(kind) + " " + clean(kind === "group" ? row.group : row.name));
     });
     $("selection-count").textContent =
       state.selected.size + "/" + records.length;
@@ -505,55 +518,15 @@ export function mountDashboard(host, DATA, preferences = {}) {
     button.disabled = true;
     button.textContent = "Exporting…";
     status.hidden = true;
-    let url, pngUrl;
     try {
       const svg = pngSVG();
       if (!svg) return;
-      url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
-      const image = new Image();
-      await new Promise((resolve, reject) => {
-        image.onload = resolve;
-        image.onerror = () =>
-          reject(new Error("Could not render the chart image."));
-        image.src = url;
-      });
-      if (lifecycle.signal.aborted || task !== exportTask) return;
-      const scale = Math.min(
-          2,
-          16384 / Math.max(image.width, image.height),
-          Math.sqrt(16000000 / (image.width * image.height)),
-        ),
-        canvas = document.createElement("canvas");
-      canvas.width = Math.floor(image.width * scale);
-      canvas.height = Math.floor(image.height * scale);
-      const context = canvas.getContext("2d");
-      if (!context)
-        throw new Error("PNG export is unavailable in this browser.");
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise((resolve, reject) =>
-        canvas.toBlob(
-          (value) =>
-            value
-              ? resolve(value)
-              : reject(new Error("Could not create the PNG file.")),
-          "image/png",
-        ),
-      );
-      if (lifecycle.signal.aborted || task !== exportTask) return;
-      pngUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = pngUrl;
-      link.download = filename;
-      document.body.append(link);
-      link.click();
-      link.remove();
+      await downloadPNG(svg, filename, () => lifecycle.signal.aborted || task !== exportTask);
     } catch (error) {
       if (lifecycle.signal.aborted || task !== exportTask) return;
       status.textContent = error.message;
       status.hidden = false;
     } finally {
-      if (url) URL.revokeObjectURL(url);
-      if (pngUrl) setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
       if (!lifecycle.signal.aborted && task === exportTask) {
         button.textContent = "Export PNG";
         button.disabled = !$("chart").querySelector("svg");
@@ -605,7 +578,20 @@ export function mountDashboard(host, DATA, preferences = {}) {
         );
     render(true);
   });
+  $("clear-names").onclick = preferences.clear;
+  $("clear-names").hidden = !Object.keys(preferences.names).length;
   $("filters").addEventListener("click", (ev) => {
+    const button = ev.target.closest("[data-rename]");
+    if (button) {
+      const row = records[+button.dataset.row];
+      const original = DATA.records[row.id];
+      const kind = button.dataset.rename;
+      const group = kind === "group";
+      const id = group ? original.groupId || original.group : original.id;
+      const source = group ? original.originalGroup ?? original.group : original.name;
+      preferences.edit({ kind, id, original: clean(source), name: clean(preferences.names[kind + ":" + id] || source) });
+      return;
+    }
     const b = ev.target.closest("[data-expand]");
     if (!b) return;
     const d = $("children-" + b.dataset.expand);
@@ -727,10 +713,23 @@ export function mountDashboard(host, DATA, preferences = {}) {
     throw error;
   }
 
-  return () => {
-    lifecycle.abort();
-    observer?.disconnect();
-    cancelAnimationFrame(resizeFrame);
-    host.innerHTML = "";
+  return {
+    setNames(names) {
+      if (preferences.names === names) return;
+      preferences.names = names;
+      records = rows(names);
+      groupNames = [...new Set(records.map(r => r.group))];
+      colors = colorMap();
+      $("clear-names").hidden = !Object.keys(names).length;
+      // Preserve expanded groups, selection, scroll and comparison controls.
+      if ($("search").value) buildFilters();
+      render();
+    },
+    destroy() {
+      lifecycle.abort();
+      observer?.disconnect();
+      cancelAnimationFrame(resizeFrame);
+      host.innerHTML = "";
+    },
   };
 }

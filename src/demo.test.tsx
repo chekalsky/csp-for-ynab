@@ -1,4 +1,4 @@
-import { toolIds, tools } from "./tools";
+import { homeToolIds, toolIds, tools } from "./tools";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { FlowPreview } from "./FlowPreview";
@@ -79,9 +79,9 @@ test("guides and demos remain available before the connection settings arrive", 
 test("the signed-in homepage keeps the previews and demos and opens tools directly", () => {
   const page = renderToStaticMarkup(<ConnectPage {...pageProps} signedIn />);
   expect(page).toContain('<h1 class="home-title">See where your money goes.</h1>');
-  expect(page.match(/class="bucket-preview"/g)).toHaveLength(toolIds.length);
-  expect(page.match(/>Try demo</g)).toHaveLength(toolIds.length);
-  for (const id of toolIds) {
+  expect(page.match(/class="bucket-preview"/g)).toHaveLength(homeToolIds.length);
+  expect(page.match(/>Try demo</g)).toHaveLength(homeToolIds.length);
+  for (const id of homeToolIds) {
     expect(page).toContain(`class="action primary" href="/app/${id}"`);
     expect(page).toContain(`href="/demo/${id}"`);
     expect(page).toContain(`href="/${id}"`);
@@ -116,8 +116,8 @@ test("the homepage has a standalone heading and one connection button per tool",
   const config = parseConfig({ ynabClientId: "test-client" });
   const page = renderToStaticMarkup(<ConnectPage {...pageProps} config={config} />);
   expect(page).toContain('<h1 class="home-title">See where your money goes.</h1><div class="tool-grid">');
-  expect(page.match(/>Connect to YNAB<\/button>/g)).toHaveLength(toolIds.length);
-  for (const id of toolIds) {
+  expect(page.match(/>Connect to YNAB<\/button>/g)).toHaveLength(homeToolIds.length);
+  for (const id of homeToolIds) {
     expect(page).toContain(`aria-label="Connect to YNAB for ${tools[id].name}"`);
     expect(page).toContain(`href="/demo/${id}"`);
     expect(page).toContain(`href="/${id}"`);
@@ -129,7 +129,8 @@ test("the upcoming tools tile appears last on the homepage in either connection 
     const page = renderToStaticMarkup(<ConnectPage {...pageProps} signedIn={signedIn} />);
     expect(page).not.toContain("Example plan");
     expect(page).toContain("<h2>More tools are coming</h2></article></div>");
-    for (const id of toolIds) expect(page.indexOf("More tools are coming")).toBeGreaterThan(page.indexOf(`href="/demo/${id}"`));
+    expect(page).not.toContain("income-breakdown");
+    for (const id of homeToolIds) expect(page.indexOf("More tools are coming")).toBeGreaterThan(page.indexOf(`href="/demo/${id}"`));
   }
 });
 
@@ -201,7 +202,7 @@ test("session expiry gives a dismissible status and keeps the existing connectio
   expect(page).toContain('role="status"><strong>Your session expired.</strong>');
   expect(page).toContain('aria-label="Dismiss session notice"');
   expect(page).not.toContain('role="alert"');
-  expect(page.match(/>Connect to YNAB<\/button>/g)).toHaveLength(toolIds.length);
+  expect(page.match(/>Connect to YNAB<\/button>/g)).toHaveLength(homeToolIds.length);
   const failure = renderToStaticMarkup(<ConnectPage {...pageProps} error="Unable to sign in" />);
   expect(failure).toContain('role="alert">Unable to sign in');
   expect(failure).not.toContain('session-notice');

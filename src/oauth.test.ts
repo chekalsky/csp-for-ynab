@@ -1,6 +1,6 @@
 import { toolIds } from "./tools";
 import { expect, test, vi } from "vitest";
-import { captureCallback, readToken } from "./oauth";
+import { DATA_USE_VERSION, captureCallback, readToken } from "./oauth";
 
 const key = "tools-for-ynab.state";
 const fragment = "#access_token=test&token_type=bearer&expires_in=7200&state=xyz";
@@ -11,7 +11,7 @@ test("unrelated fragment is ignored", () => {
 });
 test.each(["", "wrong", "expired"])("rejects invalid OAuth state %s", value => {
   if (value) sessionStorage.setItem(key, JSON.stringify({
-    value: value === "expired" ? "xyz" : value, created: Date.now() - (value === "expired" ? 700000 : 0),
+    dataUseVersion: DATA_USE_VERSION, value: value === "expired" ? "xyz" : value, created: Date.now() - (value === "expired" ? 700000 : 0),
   }));
   location.hash = fragment;
   expect(captureCallback()).toMatch(/expired/);
@@ -20,7 +20,7 @@ test.each(["", "wrong", "expired"])("rejects invalid OAuth state %s", value => {
 });
 test.each([...toolIds, "https://example.test/", "constructor"])("callback consumes state and restricts destination %s", tool => {
   const replace = vi.spyOn(history, "replaceState");
-  sessionStorage.setItem(key, JSON.stringify({ value: "xyz", created: Date.now(), tool }));
+  sessionStorage.setItem(key, JSON.stringify({ dataUseVersion: DATA_USE_VERSION, value: "xyz", created: Date.now(), tool }));
   location.hash = fragment;
   expect(captureCallback()).toBeNull();
   expect(readToken()?.accessToken).toBe("test");
@@ -34,7 +34,7 @@ test("a restored tab cannot reuse its token or pending OAuth request after disco
   const { clearSession } = await import("./oauth");
   vi.useFakeTimers();
   try {
-    const pending = JSON.stringify({ value: "xyz", created: Date.now(), tool: "csp" });
+    const pending = JSON.stringify({ dataUseVersion: DATA_USE_VERSION, value: "xyz", created: Date.now(), tool: "csp" });
     sessionStorage.setItem(key, pending);
     location.hash = fragment;
     expect(captureCallback()).toBeNull();
@@ -47,7 +47,7 @@ test("a restored tab cannot reuse its token or pending OAuth request after disco
     location.hash = fragment;
     expect(captureCallback()).toMatch(/expired/);
     vi.advanceTimersByTime(1000);
-    sessionStorage.setItem(key, JSON.stringify({ value: "xyz", created: Date.now(), tool: "csp" }));
+    sessionStorage.setItem(key, JSON.stringify({ dataUseVersion: DATA_USE_VERSION, value: "xyz", created: Date.now(), tool: "csp" }));
     location.hash = fragment;
     expect(captureCallback()).toBeNull();
     expect(readToken()?.accessToken).toBe("test");
@@ -56,4 +56,18 @@ test("a restored tab cannot reuse its token or pending OAuth request after disco
     expect(readToken()).toBeNull();
     expect(localStorage.getItem("tools-for-ynab.disconnect")).toBeNull();
   } finally { vi.useRealTimers(); }
+});
+
+test("a change in data use requires fresh OAuth even if an old session or request is still valid", () => {
+  localStorage.setItem("tools-for-ynab.settings", "saved");
+  sessionStorage.setItem("tools-for-ynab.token", JSON.stringify({
+    accessToken: "older-session", expiresAt: Date.now() + 600000,
+  }));
+  expect(readToken()).toBeNull();
+  sessionStorage.setItem(key, JSON.stringify({ value: "xyz", created: Date.now(), tool: "csp" }));
+  location.hash = fragment;
+  expect(captureCallback()).toMatch(/expired/);
+  expect(readToken()).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+  expect(localStorage.getItem("tools-for-ynab.settings")).toBe("saved");
 });

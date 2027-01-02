@@ -61,10 +61,15 @@ export type CachedMonth = {
   month: string;
   deleted: boolean;
   amounts: MonthAmounts;
+  income?: number; // Attached to report rows separately from cached spending.
   historical?: CachedCategory[];
 };
 
+export type IncomeSource = { name: string; amount: number };
+export type IncomePayee = IncomeSource & { id: string };
 export type CachedPlan = {
+  incomeReconciliation?: { month: string; excludedTransfers: number; difference: number }[];
+  incomePayees?: IncomePayee[]; // Cached by period, separate from plan metadata.
   planId: string;
   planName: string;
   currency: CurrencyFormat;

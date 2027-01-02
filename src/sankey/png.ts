@@ -26,7 +26,7 @@ const font = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 const ink = "#172b44", muted = "#52677e", blue = "#245dd0";
 const domain = "tools-for-ynab.chekalsky.com";
 const margin = 36;
-const brand = "Tools for YNAB", suffix = "from Chekalsky";
+const brand = "Tools for YNAB", suffix = "by Chekalsky";
 
 function text(x: number, y: number, value: string, size: number, weight = 500, fill = ink, anchor = "start") {
   const escaped = value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

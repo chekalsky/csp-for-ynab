@@ -9,6 +9,9 @@ import {
   type PlanOverrides,
 } from "./types";
 import { type ResolvedCategory } from "./mapping";
+import { ClearRenames, Rename } from "./PlanNames";
+
+type Row = ResolvedCategory & { original: string; originalGroup: string };
 
 const BUCKET_OPTIONS: BucketId[] = [
   "unmapped",
@@ -21,14 +24,14 @@ const BUCKET_OPTIONS: BucketId[] = [
 
 export function Tagging(props: {
   demo?: boolean;
-  categories: ResolvedCategory[];
+  categories: Row[];
   overrides: PlanOverrides;
   onChange: (next: PlanOverrides) => void;
   markers: Marker[];
 }) {
   const { categories, overrides, onChange, markers } = props;
   const visible = categories.filter((c) => !c.deleted);
-  const groups = new Map<string, { name: string; cats: ResolvedCategory[] }>();
+  const groups = new Map<string, { name: string; cats: Row[] }>();
   for (const cat of visible) {
     const key = cat.groupId || cat.groupName;
     const g = groups.get(key) ?? { name: cat.groupName, cats: [] };
@@ -43,7 +46,7 @@ export function Tagging(props: {
     onChange({ ...overrides, buckets });
   }
 
-  function setGroupBucket(groupId: string, cats: ResolvedCategory[], value: string) {
+  function setGroupBucket(groupId: string, cats: Row[], value: string) {
     const groupMap = { ...overrides.groups };
     const buckets = { ...overrides.buckets };
     for (const cat of cats) delete buckets[cat.id];
@@ -83,7 +86,7 @@ export function Tagging(props: {
             name—to help the app assign the bucket automatically.{" "}
             {props.demo ? "Demo selections reset when you leave." : "Your choices are remembered locally, but markers can be handy for long-term use."}{" "}
             The app checks the category name and note before the YNAB group
-            name. The first marker match wins.
+            name. The first marker match wins. Display names you set with the pencil apply across tools and don’t affect mapping.
           </p>
         </div>
         {unmapped > 0 && (
@@ -150,7 +153,10 @@ export function Tagging(props: {
         </div>
       </div>
 
-      <h3 className="match-heading">Categories</h3>
+      <div className="rename-heading">
+        <h3 className="match-heading">Categories</h3>
+        <ClearRenames />
+      </div>
 
       {[...groups.entries()].map(([groupId, group]) => {
         const groupValue = overrides.groups[groupId] ?? "auto";
@@ -164,7 +170,7 @@ export function Tagging(props: {
         return (
           <div key={groupId} className="group-block">
             <div className="group-head">
-              <h4>{group.name}</h4>
+              <h4>{group.name} <Rename kind="group" id={groupId} name={group.name} original={sample.originalGroup} /></h4>
               <label className="group-bucket">
                 <span className="sr-only">Bucket for group {group.name}</span>
                 <select
@@ -198,7 +204,7 @@ export function Tagging(props: {
                   <tr key={cat.id} className={cat.bucket === "unmapped" ? "needs" : ""}>
                     <td>
                       <div className={cat.hidden ? "cat-name is-hidden" : "cat-name"}>
-                        {cat.name}
+                        {cat.name} <Rename kind="category" id={cat.id} name={cat.name} original={cat.original} />
                       </div>
                       <span className="muted">
                         {[

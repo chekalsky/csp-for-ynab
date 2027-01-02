@@ -9,7 +9,7 @@ const server = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null },
 });
 try {
-  const { product, origin, tools } = await server.ssrLoadModule("/src/tools.ts");
+  const { product, origin, tools, homeToolIds } = await server.ssrLoadModule("/src/tools.ts");
   const { homeDescription, pageMetadata } = await server.ssrLoadModule("/src/seo.ts");
   const { ConnectPage, PrivacyPage, NotFoundPage, topics, privacyIntro, privacyDate } =
     await server.ssrLoadModule("/src/pages.tsx");
@@ -67,7 +67,7 @@ try {
   mkdirSync("dist/demo", { recursive: true });
   mkdirSync("dist/app", { recursive: true });
   const directory = ["# " + product, "", "> " + homeDescription, "",
-    "Demos use fictional data. Personal reports use read-only YNAB access and run in your browser. Financial data stays on your device. Cached YNAB data can be reused for up to two days. CSP settings stay until you clear them or disconnect.", "",
+    "Demos use fictional data. Personal reports use read-only YNAB access and run in your browser. Financial data stays on your device. All tools check category notes for CSP markers and discard the notes. Monthly assignments and spending can be reused for up to two days. Income Breakdown requests Ready to Assign transactions by default to show income by payee. CSP settings and custom names stay until you clear them or disconnect. All tools share custom names for the same plan.", "",
     "## Choose a tool", ""];
   const home = ["# " + product, "", homeDescription, "", "## Choose a tool", ""];
   page("/privacy", h(PrivacyPage), [
@@ -83,7 +83,7 @@ try {
     const guide = `[${info.title}](${url})`;
     const demo = `[Interactive demo](${origin}/demo${path})`;
     directory.push(`- [${info.title}](${url}.md) — ${info.useFor}`);
-    home.push("### " + info.title, "", info.summary, "", info.useFor, "", guide + " · " + demo, "");
+    if (homeToolIds.includes(id)) home.push("### " + info.title, "", info.summary, "", info.useFor, "", guide + " · " + demo, "");
     page(path, landing(id), ["# " + info.title, "", info.summary, "", "## " + info.heading, "",
       ...info.sections.flatMap(([title, text]) => ["### " + title, "", text, ""]),
       "## What this tool reads from YNAB", "", info.access, "",
@@ -94,7 +94,7 @@ try {
     page("/demo" + path);
   }
   page("/", landing(), [...home, "## Privacy", "", privacyIntro, "",
-    "Your browser reuses YNAB data and Sankey views for up to two days. CSP settings, including adjustments, stay until you clear them or disconnect.", "",
+    "Your browser reuses YNAB data and Sankey views for up to two days. CSP settings and custom names stay until you clear them or disconnect. All tools share custom names for the same plan.", "",
     `[Privacy policy](${origin}/privacy) · [All tools](${origin}/)`, ""]);
   directory.push("", "## About", "",
     `- [All tools](${origin}/index.md) — Guides and interactive demos by Ilya Chekalsky.`,
